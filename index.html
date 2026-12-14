@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.5" />
+    <meta name="flux-sequencer-version" content="2026.12.14.6" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2330,6 +2330,9 @@
     <style>
       .track { overflow: clip; }
       .lane-label { z-index: 30; }
+      input.time { width: 132px; min-width: 100px; background: transparent; border: 1px solid transparent; border-radius: 5px; color: #ddd; padding: 6px 8px; font: 16px "Roboto Mono", monospace; }
+      input.time:hover { border-color: #555; }
+      input.time:focus { border-color: #aaa; outline: none; background: #202024; }
       .track-move { position: absolute; right: 24px; top: 3px; border: 0; background: transparent; color: #999; font-size: 17px; cursor: grab; touch-action: none; padding: 0 3px; }
       .track-move:hover, .track-move:focus-visible { color: white; background: #333; }
       .track-group[data-reorder="before"] { box-shadow: 0 -2px #f0a45c; }
@@ -2552,9 +2555,7 @@
       <footer class="transport">
         <button class="icon" id="home">|◀</button
         ><button class="play" id="play">▶</button>
-        <div class="time" id="time">
-          00:00<span style="color: #777">.000</span>
-        </div>
+        <input class="time" id="time" type="text" value="00:00.000" aria-label="Go to time" title="Type minutes:seconds or seconds, then press Enter" autocomplete="off" spellcheck="false" />
         <select class="small" id="speed" title="Playback speed">
           <option value=".25">¼×</option>
           <option value=".5">½×</option>
@@ -5936,6 +5937,14 @@
           : audioContext.currentTime;
         return clamp(audioOffset + Math.max(0, audible - audioEpoch) * playbackSpeed, 0, audioBuffer.duration);
       }
+      function parseTransportTime(raw) {
+        const value = String(raw).trim();
+        if (!/^\d+(?::\d{1,2}){0,2}(?:\.\d+)?$/.test(value)) return null;
+        const parts = value.split(":").map(Number);
+        if (parts.slice(1).some(part => part >= 60)) return null;
+        const seconds = parts.reduce((total,part) => total*60+part,0);
+        return Number.isFinite(seconds) ? seconds : null;
+      }
       function seek(t) {
         const resume = playing;
         stop();
@@ -5950,7 +5959,8 @@
           h.style.setProperty("--playhead-top", `${$("#scroller").scrollTop}px`);
         }
         syncHeadViewport();
-        $("#time").innerHTML = format(position);
+        const timeField = $("#time");
+        if (timeField.dataset?.editing !== "1") timeField.value = format(position).replace(/<[^>]*>/g, "");
         if (playing) {
           const scroller = $("#scroller"),
             headX = 210 + position * px,
@@ -7469,6 +7479,31 @@
         };
         reader.readAsText(f);
         e.target.value = "";
+      };
+      $("#time").onfocus = event => {
+        event.currentTarget.dataset.editing = "1";
+        event.currentTarget.select();
+      };
+      $("#time").onkeydown = event => {
+        if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+        if (event.key === "Escape") {
+          event.preventDefault(); event.currentTarget.dataset.cancelEdit = "1"; event.currentTarget.blur();
+        }
+      };
+      $("#time").onblur = event => {
+        const input = event.currentTarget, cancelled = input.dataset.cancelEdit === "1";
+        delete input.dataset.editing; delete input.dataset.cancelEdit;
+        if (!cancelled) {
+          const time = parseTransportTime(input.value);
+          if (time === null) toast("Enter a time such as 1:23, 1:23.500 or 83 seconds");
+          else {
+            seek(time);
+            const scroller = $("#scroller");
+            scroller.scrollLeft = Math.max(0, position*px - Math.max(0,scroller.clientWidth-210)/2);
+            syncRulerScroll();
+          }
+        }
+        drawHead();
       };
       $("#quickSave").onclick = cacheProject;
       $("#copyLuaQuick").onclick = async () => {

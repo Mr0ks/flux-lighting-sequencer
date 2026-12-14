@@ -13,6 +13,9 @@ const context = vm.createContext({
   toast: message => {throw Error(message);},
 });
 vm.runInContext(code, context);
+for (const [input,expected] of [['1:23',83],['1:23.500',83.5],['83',83],['1:02:03',3723],['0',0],['1:60',null],['-3',null],['no',null],['',null]]) {
+  assert.equal(vm.runInContext(`parseTransportTime(${JSON.stringify(input)})`,context),expected);
+}
 await vm.runInContext(`(async () => {
   audioContext = {currentTime: 10, resume: async()=>{}, getOutputTimestamp:()=>({contextTime:10,performanceTime:10000}), createBufferSource:()=>({playbackRate:{},connect(){},start(){},stop(){},disconnect(){}})};
   await togglePlay();

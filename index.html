@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.8" />
+    <meta name="flux-sequencer-version" content="2026.12.14.9" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -4544,15 +4544,18 @@
         renderTimeline();
       }
       const automationRanges = {
+        "effect-speed": [1, 100],
         intensity: [0, 1], hue: [0, 1], red: [0, 1], green: [0, 1], blue: [0, 1],
         pan: [-180, 180], tilt: [-180, 180], spin: [-180, 180], pitch: [-180, 180],
         iris: [0, 1], width: [0, 1], shutter: [0, 1],
         "beam intensity": [0, 1], "gobo intensity": [0, 1],
       };
       function automationLabel(attribute) {
+        if (attribute === "effect-speed") return "Effect speed";
         return attribute.replace(/intensity/g, "brightness").replace(/^./, c => c.toUpperCase());
       }
       function automationValue(attribute, value) {
+        if (attribute === "effect-speed") return `${Math.round(value)} BPM`;
         return automationRanges[attribute][0] < 0 ? `${Math.round(value)}°` : `${Math.round(value * 100)}%`;
       }
       function automationPicker(lane, caps) {
@@ -4560,7 +4563,7 @@
         const key = esc(lane.key);
         const curves = state.automation?.[lane.key] || {};
         const options = Object.keys(automationRanges).filter((attribute) =>
-          !curves[attribute] && (caps.includes(attribute) ||
+          !curves[attribute] && (attribute === "effect-speed" || caps.includes(attribute) ||
             (["hue", "red", "green", "blue"].includes(attribute) && caps.includes("color"))));
         if (!options.length) return "";
         return `<select class="automation-picker" data-auto-add="${key}" aria-label="Add automation to ${esc(lane.label)}"><option value="">+ Add automation</option>${options.map(a => `<option value="${a}">${automationLabel(a)}</option>`).join("")}</select>`;
@@ -4696,6 +4699,18 @@
         });
       }
       // Existing projects retain their authored automation when exported.
+      function effectSpeedActions(projectState, target) {
+        const fixture = target.split(":")[0];
+        const placed = (projectState.events || []).filter(event => event.target === target && event.action === "flux-effect");
+        const presets = placed.length ? placed.map(event => event.native)
+          : Object.values(IMPORTED).filter(preset => preset.scope === "effects" && preset.fixture === fixture);
+        const aliases = {dim:"dim", strobe:"strobe", color:"color", iris:"iris", movement:"move", width:"zoom"};
+        const faders = new Set();
+        for (const preset of presets) for (const layer of nativeMetadata(preset)) {
+          if (aliases[layer.speed]) faders.add("fader:" + aliases[layer.speed]);
+        }
+        return faders.size ? [...faders] : ["fader:dim"];
+      }
       function automationEvents(projectState) {
         const events = [];
         for (const [target, curves] of Object.entries(projectState.automation || {})) {
@@ -4705,10 +4720,13 @@
             const ordered = [...points].sort((a,b) => a.time - b.time);
             ordered.forEach((point, index) => {
               const next = ordered[index + 1];
-              const cue = { target, action: attribute, module: lane.module, channel: lane.channel, selection: lane.selection };
-              events.push({ ...cue, time: point.time, value: point.value, duration: 0 });
-              if (next && next.time > point.time)
-                events.push({ ...cue, time: point.time, value: next.value, duration: next.time - point.time, automationFrom: point.value });
+              const actions = attribute === "effect-speed" ? effectSpeedActions(projectState, target) : [attribute];
+              for (const action of actions) {
+                const cue = { target, action, module: lane.module, channel: lane.channel, selection: lane.selection };
+                events.push({ ...cue, time: point.time, value: point.value, duration: 0 });
+                if (next && next.time > point.time)
+                  events.push({ ...cue, time: point.time, value: next.value, duration: next.time - point.time, automationFrom: point.value });
+              }
             });
           }
         }

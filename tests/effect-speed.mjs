@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const state={events:[{target:'line:all',action:'flux-effect',native:{payload:{meta:[{attribute:'intensity',speed:'dim'}]}}}],automation:{'line:all':{'effect-speed':[{time:1,value:20},{time:5,value:80}]}}};
+const context=vm.createContext({state,IMPORTED:{},laneList:()=>[{key:'line:all',selection:null,module:1,channel:'1'}]});
+vm.runInContext(html.slice(html.indexOf('      function nativeMetadata('),html.indexOf('      function valid('))+html.slice(html.indexOf('      function effectSpeedActions('),html.indexOf('      function renderTimeline()')),context);
+const events=vm.runInContext('automationEvents(state)',context);
+assert.equal(events.length,3);
+assert.ok(events.every(event=>event.action==='fader:dim'));
+assert.equal(events[1].automationFrom,20);
+assert.equal(events[1].value,80);
+assert.equal(events[1].duration,4);
+state.events[0].native.payload.meta.push({attribute:'pan',speed:'movement'});
+const actions=Array.from(vm.runInContext('effectSpeedActions(state,"line:all")',context));
+assert.deepEqual(actions,['fader:dim','fader:move']);
+console.log('Effect speed graphs export native fader commands and continuous speed ramps');

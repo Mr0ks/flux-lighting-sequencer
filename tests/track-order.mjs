@@ -1,0 +1,17 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const state={patch:[{type:'wash'},{type:'line'},{type:'profile'}],events:[{id:'cue',target:'wash:all',time:4}],automation:{'wash:all':{intensity:[{time:4,value:1}]}}};
+const before=JSON.stringify({events:state.events,automation:state.automation});
+let saved=false;
+const context=vm.createContext({state,fluxData:null,commit(){},renderTimeline(){},autosave(){saved=true;}});
+vm.runInContext(html.slice(html.indexOf('      function laneList()'),html.indexOf('      function bindTrackOrdering()')),context);
+vm.runInContext('reorderTrack("profile:all","wash:all",false)',context);
+assert.deepEqual([...state.trackOrder],['profile:all','wash:all','line:all']);
+assert.equal(saved,true);
+assert.equal(JSON.stringify({events:state.events,automation:state.automation}),before);
+context.state=JSON.parse(JSON.stringify(state));
+context.state.patch.push({type:'jdc1'});
+assert.deepEqual(Array.from(vm.runInContext('laneList().map(lane=>lane.key)',context)),['profile:all','wash:all','line:all','jdc1:all']);
+console.log('Track ordering, project persistence and cue preservation passed');

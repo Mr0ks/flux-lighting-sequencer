@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.3" />
+    <meta name="flux-sequencer-version" content="2026.12.14.4" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2330,6 +2330,10 @@
     <style>
       .track { overflow: clip; }
       .lane-label { z-index: 30; }
+      .track-move { position: absolute; right: 24px; top: 3px; border: 0; background: transparent; color: #999; font-size: 17px; cursor: grab; touch-action: none; padding: 0 3px; }
+      .track-move:hover, .track-move:focus-visible { color: white; background: #333; }
+      .track-group[data-reorder="before"] { box-shadow: 0 -2px #f0a45c; }
+      .track-group[data-reorder="after"] { box-shadow: 0 2px #f0a45c; }
       .overview-row { display: grid; grid-template-columns: 210px minmax(0,1fr); flex: 0 0 28px; align-items: center; background: #19191c; border-bottom: 1px solid #36363b; }
       .overview-row > span { padding-left: 14px; font-size: 9px; letter-spacing: .12em; color: #999; }
       #overview { position: relative; height: 18px; margin: 0 9px 0 0; overflow: hidden; background: #28282d; cursor: ew-resize; touch-action: none; }
@@ -4274,7 +4278,63 @@
             channel: cue.channel,
           });
         }
-        return lanes;
+        const order = new Map((Array.isArray(state.trackOrder) ? state.trackOrder : []).map((key,index) => [key,index]));
+        return lanes.sort((a,b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity));
+      }
+      function reorderTrack(source, target, after) {
+        if (source === target) return;
+        const order = laneList().map(lane => lane.key);
+        const index = order.indexOf(source);
+        if (index < 0 || !order.includes(target)) return;
+        order.splice(index,1);
+        order.splice(order.indexOf(target) + (after ? 1 : 0),0,source);
+        commit();
+        state.trackOrder = order;
+        renderTimeline();
+        autosave();
+      }
+      function bindTrackOrdering() {
+        $$("[data-track-move]").forEach(handle => {
+          handle.onclick = event => event.stopPropagation();
+          handle.onkeydown = event => {
+            if (!["ArrowUp","ArrowDown"].includes(event.key)) return;
+            event.preventDefault(); event.stopPropagation();
+            const lanes = laneList(), index = lanes.findIndex(lane => lane.key === handle.dataset.trackMove);
+            const next = index + (event.key === "ArrowUp" ? -1 : 1);
+            if (!lanes[next]) return;
+            const key = handle.dataset.trackMove;
+            reorderTrack(key, lanes[next].key, next > index);
+            $$("[data-track-move]").find(button => button.dataset.trackMove === key)?.focus();
+          };
+          handle.onpointerdown = event => {
+            if (event.button !== 0) return;
+            event.preventDefault(); event.stopPropagation();
+            const key = handle.dataset.trackMove;
+            let target = null, after = false;
+            const clear = () => $$(".track-group[data-reorder]").forEach(group => group.removeAttribute("data-reorder"));
+            const move = pointer => {
+              scrollWhileDragging(pointer);
+              clear();
+              const group = document.elementFromPoint(pointer.clientX,pointer.clientY)?.closest(".track-group");
+              const label = group?.querySelector(".lane-label[data-lane]");
+              target = label?.dataset.lane || null;
+              if (!target || target === key) return;
+              const box = group.getBoundingClientRect();
+              after = pointer.clientY > box.top + box.height / 2;
+              group.dataset.reorder = after ? "after" : "before";
+            };
+            const finish = pointer => {
+              window.removeEventListener("pointermove",move);
+              window.removeEventListener("pointerup",finish);
+              window.removeEventListener("pointercancel",finish);
+              clear();
+              if (pointer.type !== "pointercancel" && target) reorderTrack(key,target,after);
+            };
+            window.addEventListener("pointermove",move);
+            window.addEventListener("pointerup",finish);
+            window.addEventListener("pointercancel",finish);
+          };
+        });
       }
       function laneSelection(target) {
         return laneList().find((x) => x.key === target)?.selection || null;
@@ -4659,7 +4719,7 @@
             lane.label,
             lane.detail + " · " + caps.join(" · "),
             w,
-            automationPicker(lane, caps) + collapseButton,
+            automationPicker(lane, caps) + collapseButton + `<button class="track-move" type="button" data-track-move="${esc(lane.key)}" title="Drag to reorder · arrow keys move up/down" aria-label="Reorder ${esc(lane.label)}">⠿</button>`,
           ) + automationMarkup(lane, w) + "</div>";
         }
         html += laneMarkup(
@@ -4689,6 +4749,7 @@
             renderTimeline();
           };
         });
+        bindTrackOrdering();
         bindAutomation();
         bindFadePhaseHandles();
         initEventInteractions();

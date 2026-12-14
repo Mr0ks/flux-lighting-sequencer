@@ -853,7 +853,7 @@ function NativePlayback.cue(data)
 	assert(count>0,"No native Flux controls match cue: "..tostring(event.label or event.action))
 end
 
-game:GetService("RunService").Heartbeat:Connect(function()
+game:GetService("RunService").Heartbeat:Connect(function(deltaTime)
 	local now=workspace:GetServerTimeNow()
 	for target,jobs in pairs(nativeJobs) do
 		for attribute,job in pairs(jobs) do
@@ -879,6 +879,13 @@ game:GetService("RunService").Heartbeat:Connect(function()
 				end
 				value=attack>0 and math.min(1,elapsed/attack) or 1
 				if release>0 and elapsed>=duration-release then value=math.max(0,(duration-elapsed)/release) end
+				-- Quantize a pulse's peak to the last available frame before it.
+				-- Keep the deadline intact; never replay a missed pulse after its end.
+				local pulse=tostring(job.mode):sub(1,6)=="pulse-"
+				if pulse and not done and not job.peakShown and elapsed+deltaTime>=attack then
+					value=1
+					job.peakShown=true
+				end
 				if done then value=0 end
 			elseif job.action=="strobe" then
 				value=done and job.from or (math.floor(elapsed*math.clamp(tonumber(job.mode) or 10,1,30)*2)%2==0 and 1 or 0)

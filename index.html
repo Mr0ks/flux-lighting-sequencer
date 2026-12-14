@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.11.15.3" />
+    <meta name="flux-sequencer-version" content="2026.12.14.1" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2326,6 +2326,12 @@
       }
       .pulse-sections .cue-phase-out { border-left-color: #555; }
       .pulse-sections .cue-phase-in + .cue-phase-out { border-left: 2px solid #242424; }
+    </style>
+    <style>
+      .track { overflow: clip; }
+      .lane-label { z-index: 30; }
+      .playhead { touch-action: none; }
+      .playhead:before { inset: 0 auto 0 -7px; width: 16px; height: 100%; border: 0; background: transparent; }
     </style>
   </head>
   <body>
@@ -5114,11 +5120,12 @@
         ev.preventDefault();
         ev.stopPropagation();
         const startX = ev.clientX,
+          startScroll = $("#scroller").scrollLeft,
           start = position;
         document.body.classList.add("timeline-dragging");
         const move = (e) => {
           scrollWhileDragging(e);
-          seek(snapTime(start + (e.clientX - startX) / px));
+          seek(snapTime(start + (e.clientX - startX + $("#scroller").scrollLeft - startScroll) / px));
         };
         const up = () => {
           window.removeEventListener("pointermove", move);
@@ -5203,6 +5210,10 @@
         }
         start.ghost.style.left = left + "px";
         start.ghost.style.top = top + "px";
+        if (left < $("#scroller").getBoundingClientRect().right) {
+          const viewport = $("#scroller").getBoundingClientRect();
+          start.ghost.style.clipPath = `inset(${Math.max(0, viewport.top-top)}px ${Math.max(0, left+start.ghost.offsetWidth-viewport.right)}px ${Math.max(0, top+start.ghost.offsetHeight-viewport.bottom)}px ${Math.max(0, viewport.left+210-left)}px)`;
+        } else start.ghost.style.clipPath = "none";
       }
 
       function clearCueDragPreviews(starts) {
@@ -5818,10 +5829,22 @@
           n = Math.floor((t % 1) * 1000);
         return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}${ms ? `<span style="color:#777">.${String(n).padStart(3, "0")}</span>` : ""}`;
       }
+      let audioContext = null, audioSource = null, audioEpoch = 0,
+        audioOffset = 0, transportRequest = 0, audioLoadRequest = 0;
+      function transportTime() {
+        if (!audioBuffer || !audioContext || !audioSource) return position;
+        const stamp = audioContext.getOutputTimestamp?.();
+        const audible = stamp?.performanceTime > 0
+          ? Math.min(audioContext.currentTime, stamp.contextTime + Math.max(0, performance.now() - stamp.performanceTime) / 1000)
+          : audioContext.currentTime;
+        return clamp(audioOffset + Math.max(0, audible - audioEpoch) * playbackSpeed, 0, audioBuffer.duration);
+      }
       function seek(t) {
+        const resume = playing;
+        stop();
         position = clamp(t, 0, state.duration);
-        if (audioEl) audioEl.currentTime = position;
         drawHead();
+        if (resume) void togglePlay();
       }
       function drawHead() {
         const h = $("#head");
@@ -5842,57 +5865,67 @@
         }
       }
       function stop() {
+        if (playing && audioSource) position = transportTime();
         playing = false;
+        transportRequest++;
         cancelAnimationFrame(raf);
+        if (audioSource) { audioSource.onended = null; audioSource.stop(); audioSource.disconnect(); audioSource = null; }
         if (audioEl) audioEl.pause();
         $("#play").textContent = "▶";
       }
       function tick() {
         if (!playing) return;
-        position = audioEl
-          ? audioEl.currentTime
+        position = audioSource ? transportTime()
           : ((performance.now() - started) / 1000) * playbackSpeed;
-        if (position >= state.duration) {
-          if (looping) {
-            position = 0;
-            started = performance.now();
-            if (audioEl) {
-              audioEl.currentTime = 0;
-              audioEl.play();
-            }
-          } else {
-            stop();
-            position = state.duration;
-          }
+        const end = audioBuffer ? Math.min(state.duration, audioBuffer.duration) : state.duration;
+        if (position >= end) {
+          stop();
+          position = looping ? 0 : end;
+          drawHead();
+          if (looping) void togglePlay();
+          return;
         }
         drawHead();
         raf = requestAnimationFrame(tick);
       }
-      function togglePlay() {
-        if (playing) {
-          stop();
-          return;
-        }
-        playing = true;
-        started = performance.now() - (position / playbackSpeed) * 1000;
-        if (audioEl) {
-          audioEl.currentTime = position;
-          audioEl.playbackRate = playbackSpeed;
-          audioEl.play();
-        }
-        $("#play").textContent = "❚❚";
-        tick();
+      async function togglePlay() {
+        if (playing) { stop(); return; }
+        const request = ++transportRequest;
+        try {
+          if (audioBuffer) {
+            await audioContext.resume();
+            if (request !== transportRequest) return;
+            if (position >= audioBuffer.duration) position = 0;
+            const source = audioContext.createBufferSource();
+            source.buffer = audioBuffer;
+            source.playbackRate.value = playbackSpeed;
+            source.connect(audioContext.destination);
+            audioOffset = position;
+            audioEpoch = audioContext.currentTime + 0.03;
+            audioSource = source;
+            source.start(audioEpoch, position);
+          }
+          playing = true;
+          started = performance.now() - (position / playbackSpeed) * 1000;
+          $("#play").textContent = "❚❚";
+          tick();
+        } catch (error) { stop(); toast("Could not start audio: " + error.message); }
       }
       async function loadAudio(file) {
-        audioEl = new Audio(URL.createObjectURL(file));
-        $("#audioName").textContent = file.name;
-        const data = await file.arrayBuffer(),
-          ctx = new AudioContext();
-        audioBuffer = await ctx.decodeAudioData(data.slice(0));
-        state.duration = audioBuffer.duration;
-        drawWave();
-        renderAll();
-        toast("Audio loaded");
+        const request = ++audioLoadRequest;
+        stop();
+        try {
+          audioContext ||= new AudioContext();
+          const buffer = await audioContext.decodeAudioData(await file.arrayBuffer());
+          if (request !== audioLoadRequest) return;
+          audioBuffer = buffer;
+          audioEl = null;
+          position = 0;
+          $("#audioName").textContent = file.name;
+          state.duration = buffer.duration;
+          renderAll();
+          toast("Audio loaded");
+        } catch (error) { if (request === audioLoadRequest) toast("Could not load audio: " + error.message); }
       }
       function drawWave() {
         const c = $("#wave"),
@@ -5912,7 +5945,7 @@
         x.beginPath();
         if (audioBuffer) {
           const d = audioBuffer.getChannelData(0),
-            samplesPerPixel = d.length / contentWidth;
+            samplesPerPixel = audioBuffer.sampleRate / px;
           for (let i = 0; i < w; i++) {
             let lo = 1,
               hi = -1;
@@ -7397,10 +7430,10 @@
       };
       $("#zoom").oninput = (e) => zoomTo(+e.target.value);
       $("#speed").onchange = (e) => {
+        const resume = playing;
+        stop();
         playbackSpeed = +e.target.value || 1;
-        if (audioEl) audioEl.playbackRate = playbackSpeed;
-        if (playing && !audioEl)
-          started = performance.now() - (position / playbackSpeed) * 1000;
+        if (resume) void togglePlay();
       };
       $("#loop").onclick = (e) => {
         looping = !looping;

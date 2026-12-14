@@ -589,6 +589,25 @@ local nativeJobs = {}
 local nativeKit, nativeShared
 local nativeGeneration = 0
 local nativeValues = setmetatable({}, {__mode="k"})
+local nativeBrightness = setmetatable({}, {__mode="k"})
+local nativeBaseIntensity = setmetatable({}, {__mode="k"})
+local nativeTargetUpdate = setmetatable({}, {__mode="k"})
+local brightnessWrapped = setmetatable({}, {__mode="k"})
+local brightnessOriginals = setmetatable({}, {__mode="k"})
+
+-- Brightness envelopes multiply values at Flux's own intensity update entry
+-- point, so the native effect keeps running underneath the master envelope.
+local function installBrightnessEnvelope(definition)
+	local update = definition.update
+	if brightnessWrapped[update] then return end
+	local original = assert(update.intensity, "Flux intensity update is unavailable")
+	update.intensity = function(target, value)
+		nativeBaseIntensity[target] = value
+		return original(target, value * (nativeBrightness[target] or 1))
+	end
+	brightnessWrapped[update] = true
+	brightnessOriginals[update] = original
+end
 
 local function nativeContext(kitName)
 	if nativeKit and nativeKit.Parent and nativeKit.Name == kitName then return nativeKit, nativeShared end
@@ -626,6 +645,14 @@ function NativePlayback.stop()
 	nativeGeneration += 1
 	table.clear(nativeJobs)
 	table.clear(nativeValues)
+	for target, value in pairs(nativeBrightness) do
+		nativeBrightness[target] = 1
+		local base = nativeBaseIntensity[target]
+		if base then
+			local original=brightnessOriginals[nativeTargetUpdate[target]]
+			if original then pcall(original,target,base) end
+		end
+	end
 end
 
 local function nativeRead(target, definition, attribute, fixture)
@@ -697,7 +724,17 @@ function NativePlayback.cancel(kind, attributes, selection)
 	local scoped = next(selected) ~= nil
 	for target, jobs in pairs(nativeJobs) do
 		for attribute, job in pairs(jobs) do
-			if job.kind==kind and (not scoped or selected[tostring(job.fixtureIndex)]) and (not attributes or attributes[attribute]) then jobs[attribute]=nil end
+			if job.kind==kind and (not scoped or selected[tostring(job.fixtureIndex)]) and (not attributes or attributes[attribute] or (attribute=="brightness" and attributes.intensity)) then
+				if attribute=="brightness" then
+					nativeBrightness[target]=1
+					local base=nativeBaseIntensity[target]
+					if base then
+						local original=brightnessOriginals[job.definition.update]
+						if original then pcall(original,target,base) end
+					end
+				end
+				jobs[attribute]=nil
+			end
 		end
 		if next(jobs)==nil then nativeJobs[target]=nil end
 	end
@@ -713,23 +750,25 @@ function NativePlayback.cue(data)
 	assert(kind,"Invalid cue target")
 	local fixture=assert(shared.fixt[kind],"Unknown Flux fixture: "..kind)
 	local folder=assert(kit.fixtures.main:FindFirstChild(kind),"Fixture not installed: "..kind)
-	local positionOnly = event.action == "reset-position"
-	local reset = event.action == "reset" or positionOnly
-	local channelSelector = selector:match("^channel:(.+)$")
-	local moduleFilter = event.module or (channelSelector and tonumber(channelSelector))
 	local selected={}
 	for _,item in event.selection or {} do
 		local id=type(item)=="table" and (item[1] or item.fixture or item.index) or item
 		selected[tostring(id)]=true
 	end
 	local hasSelection=next(selected)~=nil
+	-- Exported channel lanes use selectors such as channel:2 or channel:beam.
+	local channelSelector = selector:match("^channel:(.+)$")
+	local positionOnly = event.action == "reset-position"
+	local reset = event.action == "reset" or positionOnly
+	local moduleFilter = event.module or (channelSelector and tonumber(channelSelector))
+	local wholeChannel = selector == "channel" or channelSelector ~= nil
 	local count=0
 	local now=workspace:GetServerTimeNow()
 	local started=data.started or now
 	for index,model in nativeOrdered(folder) do
 		if not model:IsA("Model") then continue end
 		if hasSelection and not selected[tostring(index)] then continue end
-		if not hasSelection and selector~="all" and selector~="channel" and not channelSelector and selector~="group" and selector~=tostring(index) and selector~=model.Name then continue end
+		if not hasSelection and selector~="all" and not wholeChannel and selector~="group" and selector~=tostring(index) and selector~=model.Name then continue end
 		for module,definition in pairs(fixture.module) do
 			if not reset and moduleFilter and tostring(moduleFilter)~=tostring(module) then continue end
 			local targets={}
@@ -750,14 +789,26 @@ function NativePlayback.cue(data)
 					if positionOnly then break end
 					nativeJobs[target] = nil
 					nativeValues[target] = nil
+					nativeBrightness[target] = nil
 				end
+			elseif event.action=="brightness" or event.brightnessEnvelope then
+				values={brightness=math.clamp(tonumber(event.value) or 1,0,1)}
+				installBrightnessEnvelope(definition)
 			else
-				values = nativeAttributes(event,definition)
+				values=nativeAttributes(event,definition)
 			end
 			for attribute,value in pairs(values) do
-				if not definition.update[attribute] then continue end
+				if attribute=="brightness" then
+					if not definition.update.intensity then continue end
+				else
+					if not definition.update[attribute] then continue end
+				end
 				for _,target in targets do
 					count+=1
+					if attribute=="brightness" and nativeBaseIntensity[target]==nil then
+						nativeBaseIntensity[target]=nativeRead(target,definition,"intensity",fixture) or 0
+					end
+					if attribute=="brightness" then nativeTargetUpdate[target]=definition.update end
 					local jobs=nativeJobs[target] or {}
 					nativeJobs[target]=jobs
 					local duration=math.max(0,tonumber(event.duration) or 0)
@@ -777,13 +828,15 @@ function NativePlayback.cue(data)
 						end
 					end
 					local previous=nativeValues[target]
-					local from=previous and previous[attribute]
+					local from=attribute=="brightness" and nativeBrightness[target] or (previous and previous[attribute])
 					if reset then
 						from=homeFrom or value
+					elseif event.automationFrom ~= nil and attribute=="brightness" then
+						from=math.clamp(tonumber(event.automationFrom) or value,0,1)
 					elseif event.automationFrom ~= nil then
 						from=nativeAttributes({action=event.action,value=event.automationFrom,channel=event.channel},definition)[attribute]
 					elseif from==nil then
-						from=nativeRead(target,definition,attribute,fixture)
+						from=attribute=="brightness" and 1 or nativeRead(target,definition,attribute,fixture)
 					end
 					if duration>0 then assert(from~=nil,"Flux does not expose a numeric start value for "..attribute) end
 					jobs[attribute]={kind=kind,fixtureIndex=index,definition=definition,attribute=attribute,from=from or value,value=value,
@@ -825,7 +878,19 @@ game:GetService("RunService").Heartbeat:Connect(function()
 			elseif job.action=="strobe" then
 				value=done and job.from or (math.floor(elapsed*math.clamp(tonumber(job.mode) or 10,1,30)*2)%2==0 and 1 or 0)
 			end
-			local ok,err=pcall(nativeSet,target,job.definition,attribute,value)
+			local ok,err
+			if attribute=="brightness" then
+				nativeBrightness[target]=value
+				local original=brightnessOriginals[job.definition.update]
+				local base=nativeBaseIntensity[target]
+				if original and base then
+					local applied, failure=pcall(original,target,base*value)
+					if not applied then ok=false;err=failure end
+				end
+				if ok==nil then ok=true end
+			else
+				ok,err=pcall(nativeSet,target,job.definition,attribute,value)
+			end
 			if ok then
 				local values=nativeValues[target] or {}
 				nativeValues[target]=values
@@ -882,11 +947,19 @@ remote.OnClientEvent:Connect(function(action, data)
 				ContentProvider:PreloadAsync({ localSound })
 			end)
 			if audioRequestId ~= requestId then return end
-			if not ok or not localSound.IsLoaded then
+			if not localSound.IsLoaded then
+				-- Preload can return before the sound is ready. Catch up if it loads during playback.
+				local deadline = os.clock() + 9
+				while audioRequestId == requestId and not localSound.IsLoaded and os.clock() < deadline do
+					task.wait(.1)
+				end
+			end
+			if audioRequestId ~= requestId then return end
+			if not localSound.IsLoaded then
 				warn("Fluxline client audio failed to load:", data.songId, message)
-				setStatus("AUDIO FAILED", false)
 				remote:FireServer("audioFailed", requestId)
-				return
+				while audioRequestId == requestId and not localSound.IsLoaded do task.wait(.25) end
+				if audioRequestId ~= requestId then return end
 			end
 			remote:FireServer("audioReady", requestId)
 			if pendingStart and pendingStart.requestId == requestId then syncLocalAudio(pendingStart) end

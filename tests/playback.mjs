@@ -1,0 +1,27 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const code = html.slice(html.indexOf('      let audioContext = null'), html.indexOf('      function drawWave()'));
+const elements = new Map();
+const context = vm.createContext({
+  state: {duration: 30}, position: 4, playing: false, playbackSpeed: 1,
+  audioBuffer: {duration: 30}, audioEl: null, raf: 0, started: 0, looping: false, px: 70,
+  $: key => {if (!elements.has(key)) elements.set(key, {style: {},scrollLeft: 0,clientWidth: 1000}); return elements.get(key);},
+  clamp: (v,a,b) => Math.min(b,Math.max(a,v)), format: String,
+  performance: {now: () => 10000}, cancelAnimationFrame() {}, requestAnimationFrame: () => 1,
+  toast: message => {throw Error(message);},
+});
+vm.runInContext(code, context);
+await vm.runInContext(`(async () => {
+  audioContext = {currentTime: 10, resume: async()=>{}, getOutputTimestamp:()=>({contextTime:10,performanceTime:10000}), createBufferSource:()=>({playbackRate:{},connect(){},start(){},stop(){},disconnect(){}})};
+  await togglePlay();
+})()`, context);
+assert.equal(context.playing, true);
+vm.runInContext('audioContext.currentTime=12.03; audioContext.getOutputTimestamp=()=>({contextTime:12.03,performanceTime:10000})', context);
+assert.ok(Math.abs(vm.runInContext('transportTime()', context)-6)<1e-8);
+await vm.runInContext('seek(15); Promise.resolve()', context);
+assert.equal(context.position, 15);
+vm.runInContext('stop()', context);
+assert.equal(context.playing, false);
+console.log('Audio clock, seek and stop checks passed');

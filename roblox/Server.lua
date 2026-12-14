@@ -129,16 +129,33 @@ local function stopNativePyro()
 	table.clear(nativePyro)
 end
 
+local function installedPyroTypes()
+	local kit=assert(findKit(),"Flux kit missing")
+	local root=kit.fixtures.pyrotechnics
+	local data=require(kit.Parent.Parent.components.scripts.shared).fixt.pyrotechnics.pyroData
+	local result={}
+	for _,folder in root:GetChildren() do
+		local installed=false
+		for _,item in folder:GetDescendants() do if item:IsA("ParticleEmitter") then installed=true;break end end
+		local definition=data[folder.Name]
+		if installed and folder.Name~="fireworks" and definition and definition.forms.on and definition.forms.off then
+			table.insert(result,folder.Name)
+		end
+	end
+	table.sort(result)
+	return result
+end
+
+local function pyroCommand(value)
+	local kind,form=tostring(value):match("^([^:]+):([^:]+)$")
+	if form=="on" or form=="off" then return kind,form end
+	return tostring(value),nil
+end
+
 local function checkPyro(kind)
 	local kit=assert(findKit(),"Flux kit missing")
-	local folder=kit.fixtures.pyrotechnics:FindFirstChild(kind)
-	local installed=false
-	for _,d in folder and folder:GetDescendants() or {} do if d:IsA("ParticleEmitter") then installed=true;break end end
-	assert(installed,"Pyro type is not installed: "..kind)
 	assert(kind~="fireworks","Choose a specific native firework pattern; generic fireworks playback is not supported")
-	local flux=kit.Parent.Parent
-	local definition=require(flux.components.scripts.shared).fixt.pyrotechnics.pyroData[kind]
-	assert(definition and definition.forms.on and definition.forms.off,"No native on/off control for pyro type: "..kind)
+	assert(table.find(installedPyroTypes(),kind),"Pyro type is not installed: "..kind)
 end
 
 local function fixtureSelectionsOverlap(left, right)
@@ -175,7 +192,7 @@ end
 
 local function eventAttributes(event)
 	local action=event.action
-	if action=="level" or action=="intensity" or action=="flash" or action=="strobe" then
+	if action=="level" or action=="intensity" or action=="brightness" or action=="flash" or action=="strobe" then
 		return {["intensity"]=true,["beam intensity"]=event.channel~="gobo",["gobo intensity"]=event.channel~="beam"}
 	elseif action=="color" then return {red=true,green=true,blue=true,hue=true}
 	elseif action=="reset-position" then return {pan=true, tilt=true, spin=true, pitch=true}
@@ -217,6 +234,22 @@ local function validateNativeShow(events)
 		local target = event.target or inheritedTarget
 		if event.action=="block" then
 			for _,child in event.actions or {} do check(child, target) end
+			return
+		end
+		if event.action=="brightness" then
+			local value=tonumber(event.value)
+			assert(value and value>=0 and value<=1,"Brightness must be between 0 and 1")
+			return
+		end
+		local fader=tostring(event.action):match("^fader:(.+)$")
+		if fader then
+			local supported={dim=true,strobe=true,color=true,iris=true,move=true,fade=true,zoom=true}
+			assert(supported[fader],"Unsupported Flux fader automation: "..fader)
+			local value=tonumber(event.value)
+			local maximum=fader=="strobe" and 600 or 100
+			assert(value and value>=0 and value<=maximum,"Flux fader value is outside its supported range: "..fader)
+			local from=event.automationFrom
+			if from~=nil then assert(tonumber(from) and tonumber(from)>=0 and tonumber(from)<=maximum,"Flux fader start value is outside its supported range: "..fader) end
 			return
 		end
 		if event.action == "beam-mode" and event.target then
@@ -263,7 +296,8 @@ local function validateNativeShow(events)
 				assert(functions:GetAttribute("FluxShowsMacroAdapterVersion")==1,"Install the Flux Shows native macro adapter before playing timed macros")
 			end
 		elseif event.action=="pyro" then
-			checkPyro(tostring(event.value))
+			local kind=pyroCommand(event.value)
+			checkPyro(kind)
 		elseif tostring(event.action):sub(1,5)=="flux-" then
 			error("Native command is not verified for "..tostring(event.action))
 		end
@@ -287,8 +321,50 @@ local function apply(event, token, started)
 	end
 	local kind=tostring(event.target):match("^([^:]+):")
 	assert(kind,"Invalid show target")
-	if event.action~="flux-macro" then stopNativeMacros(kind,event.action=="flux-effect" and nil or eventAttributes(event)) end
-	if event.action=="flux-effect" then
+	-- Dim an active native effect through its brightness envelope; keep its clock running.
+	if event.action=="level" or event.action=="intensity" or event.action=="flash" then
+		for _,effect in pairs(nativeEffects) do
+			if effect.fixture==kind and fixtureSelectionsOverlap(event.selection,effect.selection) then
+				for _,meta in effect.metas do
+					if meta.attribute=="intensity" or meta.attribute=="beam intensity" or meta.attribute=="gobo intensity" then
+						event=table.clone(event)
+						event.brightnessEnvelope=true
+						if event.action~="flash" then event.action="brightness" end
+						break
+					end
+				end
+			end
+			if event.brightnessEnvelope then break end
+		end
+	end
+	local fader=tostring(event.action):match("^fader:(.+)$")
+	if event.action~="flux-macro" and event.action~="brightness" and not event.brightnessEnvelope and not fader then stopNativeMacros(kind,event.action=="flux-effect" and nil or eventAttributes(event)) end
+	if fader then
+		local faderNames={dim="dim",strobe="strobe",color="color",iris="iris",move="movement",fade="fade",zoom="width"}
+		local remoteFader=nativeDirect().faders
+		local address={group="all 1",kind="presets",fader=faderNames[fader],fixt=kind}
+		local finish=tonumber(event.value) or 0
+		local initial=tonumber(event.automationFrom)
+		local duration=math.max(0,tonumber(event.duration) or 0)
+		local function send(value)
+			if activeToken~=token then return end
+			remoteFader:FireAllClients(address,math.round(value))
+		end
+		if initial and duration>0 then
+			send(initial)
+			task.spawn(function()
+				local began=started or workspace:GetServerTimeNow()
+				while activeToken==token do
+					local progress=math.clamp((workspace:GetServerTimeNow()-began)/duration,0,1)
+					send(initial+(finish-initial)*progress)
+					if progress>=1 then break end
+					task.wait(.05)
+				end
+			end)
+		else
+			send(finish)
+		end
+	elseif event.action=="flux-effect" then
 		local native=assert(event.native,"Effect data missing")
 		local fixture=native.fixture or kind
 		local metas=nativeMetas(native.payload)
@@ -341,6 +417,17 @@ local function apply(event, token, started)
 				end
 			end)
 		end
+		-- Flux random effects draw different cycle offsets per fixture. Give every
+		-- wash the same native Dim speed so randomness changes timing, not fade rate.
+		for _, meta in metas do
+			if meta.form == "random" and meta.speed == "dim" then
+				nativeDirect().faders:FireAllClients(
+					{group="all 1", kind="presets", fader="dim", fixt=fixture},
+					60
+				)
+				break
+			end
+		end
 		nativeDirect().effects:FireAllClients({{fixture,name}},"on")
 		task.delay(math.max(0,(started or workspace:GetServerTimeNow())+(tonumber(event.duration) or 0)-workspace:GetServerTimeNow()),function()
 			if activeToken==token and nativeEffects[key]==effect then
@@ -371,22 +458,30 @@ local function apply(event, token, started)
 			findKit().components.remotes.call.functions:FireAllClients("position",fixture,native.name)
 		end
 	elseif event.action=="pyro" then
-		local pyroKind=tostring(event.value)
+		local pyroKind,form=pyroCommand(event.value)
 		checkPyro(pyroKind)
-		local ownership={}
-		nativePyro[pyroKind]=ownership
-		nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="on"},"on")
-		local duration=math.max(.05,tonumber(event.duration) or 1)
-		task.delay(math.max(0,(started or workspace:GetServerTimeNow())+duration-workspace:GetServerTimeNow()),function()
-			if activeToken==token and nativePyro[pyroKind]==ownership then
-				nativePyro[pyroKind]=nil
-				nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="off"},"off")
-			end
-		end)
+		if form=="on" then
+			nativePyro[pyroKind]={}
+			nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="on"},"on")
+		elseif form=="off" then
+			nativePyro[pyroKind]=nil
+			nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="off"},"off")
+		else
+			local ownership={}
+			nativePyro[pyroKind]=ownership
+			nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="on"},"on")
+			local duration=math.max(.05,tonumber(event.duration) or 1)
+			task.delay(math.max(0,(started or workspace:GetServerTimeNow())+duration-workspace:GetServerTimeNow()),function()
+				if activeToken==token and nativePyro[pyroKind]==ownership then
+					nativePyro[pyroKind]=nil
+					nativeDirect().pyrotechnics:FireAllClients("regular",{fixt=pyroKind},{form="off"},"off")
+				end
+			end)
+		end
 	elseif tostring(event.action):sub(1,5)=="flux-" then
 		error("Native dispatch is not verified for "..tostring(event.action).."; cue was not approximated")
 	else
-		stopNativeEffects(kind,eventAttributes(event),event.selection)
+		if event.action~="brightness" and not event.brightnessEnvelope then stopNativeEffects(kind,eventAttributes(event),event.selection) end
 		remote:FireAllClients("nativeCue",{event=event,kitName=Config.KitName,started=started,token=token})
 	end
 end
@@ -514,6 +609,7 @@ local function exportFlux()
 		bundle.data[scope] = value or {}
 	end
 	bundle.patch = discoverPatch()
+	bundle.pyrotechnics = installedPyroTypes()
 	local ok, encoded = pcall(function() return HttpService:JSONEncode(bundle) end)
 	if not ok then return false, "Unable to encode Flux data: " .. tostring(encoded) end
 	return true, encoded
@@ -589,7 +685,14 @@ local function play(player, id, temporaryShow, startOffset)
 		})
 		local deadline = os.clock() + math.max(10, tonumber(Config.AudioReadyTimeout) or 10)
 		while activeToken == token and os.clock() < deadline do
-			if pendingAudio and pendingAudio.id == requestId and (pendingAudio.ready[player] or pendingAudio.failed[player]) then break end
+			local waiting = false
+			for _, listener in Players:GetPlayers() do
+				if not pendingAudio.ready[listener] and not pendingAudio.failed[listener] then
+					waiting = true
+					break
+				end
+			end
+			if not waiting or pendingAudio.failed[player] then break end
 			RunService.Heartbeat:Wait()
 		end
 		if activeToken ~= token then return end

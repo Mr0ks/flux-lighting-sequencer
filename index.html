@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.1" />
+    <meta name="flux-sequencer-version" content="2026.12.14.2" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2331,6 +2331,7 @@
       .track { overflow: clip; }
       .lane-label { z-index: 30; }
       .playhead { touch-action: none; }
+      .playhead:after { top: var(--playhead-top, 0px); }
       .playhead:before { inset: 0 auto 0 -7px; width: 16px; height: 100%; border: 0; background: transparent; }
     </style>
   </head>
@@ -4148,6 +4149,7 @@
           scroller = $("#scroller");
         if (ruler && scroller)
           ruler.style.transform = `translate3d(${-scroller.scrollLeft}px,0,0)`;
+        $("#head")?.style.setProperty("--playhead-top", `${scroller?.scrollTop || 0}px`);
         scheduleWaveDraw();
       }
       function gridMetrics() {
@@ -5848,7 +5850,10 @@
       }
       function drawHead() {
         const h = $("#head");
-        if (h) h.style.left = 210 + position * px + "px";
+        if (h) {
+          h.style.left = 210 + position * px + "px";
+          h.style.setProperty("--playhead-top", `${$("#scroller").scrollTop}px`);
+        }
         $("#time").innerHTML = format(position);
         if (playing) {
           const scroller = $("#scroller"),

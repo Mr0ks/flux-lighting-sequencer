@@ -7,7 +7,7 @@ const elements = new Map();
 const context = vm.createContext({
   state: {duration: 30}, position: 4, playing: false, playbackSpeed: 1,
   audioBuffer: {duration: 30}, audioEl: null, raf: 0, started: 0, looping: false, px: 70,
-  $: key => {if (!elements.has(key)) elements.set(key, {style: {},scrollLeft: 0,clientWidth: 1000}); return elements.get(key);},
+  $: key => {if (!elements.has(key)) elements.set(key, {style: {setProperty(key,value){this[key]=value;}},scrollTop: 0,scrollLeft: 0,clientWidth: 1000}); return elements.get(key);},
   clamp: (v,a,b) => Math.min(b,Math.max(a,v)), format: String,
   performance: {now: () => 10000}, cancelAnimationFrame() {}, requestAnimationFrame: () => 1,
   toast: message => {throw Error(message);},
@@ -24,4 +24,7 @@ await vm.runInContext('seek(15); Promise.resolve()', context);
 assert.equal(context.position, 15);
 vm.runInContext('stop()', context);
 assert.equal(context.playing, false);
+elements.get('#scroller').scrollTop = 420;
+vm.runInContext('drawHead()', context);
+assert.equal(elements.get('#head').style['--playhead-top'], '420px');
 console.log('Audio clock, seek and stop checks passed');

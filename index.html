@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.4" />
+    <meta name="flux-sequencer-version" content="2026.12.14.5" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -3824,14 +3824,16 @@
           cue.value = activeColour;
         return cue;
       }
-      function scrollWhileDragging(e) {
+      function scrollWhileDragging(e, horizontalOnly = false) {
         const s = $("#scroller"),
           r = s.getBoundingClientRect(),
           edge = 46;
         if (e.clientX > r.right - edge) s.scrollLeft += 18;
         else if (e.clientX < r.left + edge) s.scrollLeft -= 18;
-        if (e.clientY > r.bottom - edge) s.scrollTop += 14;
-        else if (e.clientY < r.top + edge) s.scrollTop -= 14;
+        if (!horizontalOnly) {
+          if (e.clientY > r.bottom - edge) s.scrollTop += 14;
+          else if (e.clientY < r.top + edge) s.scrollTop -= 14;
+        }
       }
       function zoomLimits() {
         const control = $("#zoom");
@@ -5216,16 +5218,19 @@
           start = position;
         document.body.classList.add("timeline-dragging");
         const move = (e) => {
-          scrollWhileDragging(e);
+          e.preventDefault();
+          scrollWhileDragging(e, true);
           seek(snapTime(start + (e.clientX - startX + $("#scroller").scrollLeft - startScroll) / px));
         };
         const up = () => {
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
           document.body.classList.remove("timeline-dragging");
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
       }
       function resizeEvent(ev, el) {
         if (ev.button !== 0) return;

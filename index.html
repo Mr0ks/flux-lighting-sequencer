@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.6" />
+    <meta name="flux-sequencer-version" content="2026.12.14.7" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2333,6 +2333,8 @@
       input.time { width: 132px; min-width: 100px; background: transparent; border: 1px solid transparent; border-radius: 5px; color: #ddd; padding: 6px 8px; font: 16px "Roboto Mono", monospace; }
       input.time:hover { border-color: #555; }
       input.time:focus { border-color: #aaa; outline: none; background: #202024; }
+      .timeline.multi-selection .event.multi .resize-handle,
+      .timeline.multi-selection .event.selected .resize-handle { pointer-events: none; }
       .track-move { position: absolute; right: 24px; top: 3px; border: 0; background: transparent; color: #999; font-size: 17px; cursor: grab; touch-action: none; padding: 0 3px; }
       .track-move:hover, .track-move:focus-visible { color: white; background: #333; }
       .track-group[data-reorder="before"] { box-shadow: 0 -2px #f0a45c; }
@@ -4733,6 +4735,7 @@
         );
         $("#timeline").style.width = `calc(var(--label) + var(--timeline-width))`;
         $("#timeline").innerHTML = html;
+        $("#timeline").classList.toggle("multi-selection", selectedEvents.size > 1);
         const anchor = anchorKey && $$("#timeline .track").find(track => track.dataset.lane === anchorKey);
         if (anchor) scroller.scrollTop += anchor.getBoundingClientRect().top - top - anchorOffset;
         $$(".lane-label[data-lane]").forEach(
@@ -5400,7 +5403,8 @@
           .filter((x) => x.node && x.track);
         interactSession = {
           starts,
-          keepTracks: spansMultipleTracks(starts),
+          keepTracks: true,
+          multipleTracks: spansMultipleTracks(starts),
           scroller,
           startScroll: scroller.scrollLeft,
           anchorTime: item.time,
@@ -5426,6 +5430,7 @@
         if (!s || s.resize) return;
         s.dx += event.dx;
         s.dy += event.dy;
+        s.keepTracks = s.multipleTracks || Math.abs(s.dy) < 20;
         s.clientX = event.clientX ?? event.client?.x ?? s.clientX + event.dx;
         s.clientY = event.clientY ?? event.client?.y ?? s.clientY + event.dy;
         const trash = $("#dragTrash").getBoundingClientRect();
@@ -5583,7 +5588,7 @@
               selectedEvents.has(item.id)
                 ? selectedEvents.delete(item.id)
                 : selectedEvents.add(item.id);
-            } else selectedEvents = new Set([item.id]);
+            } else if (!selectedEvents.has(item.id)) selectedEvents = new Set([item.id]);
             selectedEvent = selectedEvents.size ? item : null;
             renderTimeline();
             renderInspector();

@@ -616,6 +616,11 @@ local function nativeContext(kitName)
 			local kit = folder.kits:FindFirstChild(kitName)
 			if kit then
 				nativeKit, nativeShared = kit, require(folder.components.scripts.shared)
+				for _,fixture in pairs(nativeShared.fixt) do
+					for _,definition in pairs(fixture.module or {}) do
+						if definition.update and definition.update.intensity then installBrightnessEnvelope(definition) end
+					end
+				end
 				return nativeKit, nativeShared
 			end
 		end
@@ -1002,4 +1007,9 @@ remote.OnClientEvent:Connect(function(action, data)
 	end
 end)
 
+task.spawn(function()
+	local config=require(root:WaitForChild("Config"))
+	local ok,err=pcall(nativeContext,config.KitName)
+	if not ok then warn("Flux Shows brightness initialization:",err) end
+end)
 task.delay(1, function() remote:FireServer("list") end)

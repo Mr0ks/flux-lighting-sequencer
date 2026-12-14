@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
 const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-const code = html.slice(html.indexOf('      let audioContext = null'), html.indexOf('      function drawWave()'));
+const code = html.slice(html.indexOf('      function syncHeadViewport()'), html.indexOf('      function syncOverview()')) + html.slice(html.indexOf('      let audioContext = null'), html.indexOf('      function drawWave()'));
 const elements = new Map();
 const context = vm.createContext({
   state: {duration: 30}, position: 4, playing: false, playbackSpeed: 1,
@@ -27,4 +27,8 @@ assert.equal(context.playing, false);
 elements.get('#scroller').scrollTop = 420;
 vm.runInContext('drawHead()', context);
 assert.equal(elements.get('#head').style['--playhead-top'], '420px');
+context.position = 1;
+elements.get('#scroller').scrollLeft = 300;
+vm.runInContext('syncHeadViewport()', context);
+assert.equal(elements.get('#head').style.clipPath, 'inset(0 -10px 0 230px)');
 console.log('Audio clock, seek and stop checks passed');

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.7" />
+    <meta name="flux-sequencer-version" content="2026.12.14.8" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -3730,15 +3730,23 @@
         renderAll();
         toast(`${list.length} event${list.length === 1 ? "" : "s"} cut`);
       }
+      function boundedGroupShift(events, shift) {
+        const first = Math.min(...events.map(event => event.time));
+        const last = Math.max(...events.map(event => event.time + Math.max(0, event.duration || 0)));
+        return clamp(shift, -first, Math.max(-first, state.duration - last));
+      }
       function pasteSelection() {
         if (!eventClipboard.length) return toast("Clipboard is empty");
+        const span = Math.max(...eventClipboard.map(event => event._offset + Math.max(0,event.duration || 0)));
+        if (span > state.duration) return toast("The copied selection is longer than this project");
+        const base = clamp(snapTime(position), 0, state.duration - span);
         commit();
         const ids = [];
         for (const saved of eventClipboard) {
           const e = structuredClone(saved);
           delete e._offset;
           e.id = uid();
-          e.time = snapTime(position + saved._offset);
+          e.time = base + saved._offset;
           if (
             !valid(
               e.target,
@@ -3777,13 +3785,14 @@
             : [];
         if (!list.length) return;
         commit();
-        const shift = 60 / state.bpm,
+        const base = Math.min(...list.map(event => event.time));
+        const shift = boundedGroupShift(list, snapTime(base + 60 / state.bpm) - base),
           ids = [];
         for (const source of list) {
           const e = {
             ...structuredClone(source),
             id: uid(),
-            time: snapTime(source.time + shift),
+            time: source.time + shift,
           };
           state.events.push(e);
           ids.push(e.id);
@@ -5197,7 +5206,7 @@
               toast(`${n} event${n === 1 ? "" : "s"} deleted`);
             } else
               starts.forEach((s) => {
-                s.e.time = +(s.time + shift).toFixed(3);
+                s.e.time = s.time + shift;
                 if (target) {
                   s.e.target = target;
                   s.e.selection = laneSelection(target);
@@ -5457,10 +5466,10 @@
           selectedEvent = null;
           toast(`${count} event${count === 1 ? "" : "s"} deleted`);
         } else if (s.keepTracks) {
-          s.starts.forEach((x) => { x.e.time = +(x.time + s.shift).toFixed(3); });
+          s.starts.forEach((x) => { x.e.time = x.time + s.shift; });
         } else if (s.target && !s.invalid) {
           s.starts.forEach((x) => {
-            x.e.time = +(x.time + s.shift).toFixed(3);
+            x.e.time = x.time + s.shift;
             x.e.target = s.target;
             x.e.selection = laneSelection(s.target);
             x.e.module = laneModule(s.target);
@@ -7711,7 +7720,10 @@
             (e.shiftKey
               ? (60 / state.bpm) * 4
               : (autoSnapUnit() * 60) / state.bpm);
-          selectedList().forEach((x) => (x.time = snapTime(x.time + amount)));
+          const list = selectedList();
+          const base = Math.min(...list.map(event => event.time));
+          const shift = boundedGroupShift(list, snapTime(base + amount) - base);
+          list.forEach(event => { event.time += shift; });
           renderAll();
         }
       });

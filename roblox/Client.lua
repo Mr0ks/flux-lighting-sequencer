@@ -772,7 +772,8 @@ function NativePlayback.cue(data)
 	local started=data.started or now
 	for index,model in nativeOrdered(folder) do
 		if not model:IsA("Model") then continue end
-		if hasSelection and not selected[tostring(index)] then continue end
+		local fixtureId=tonumber(model.Name) or model.Name
+		if hasSelection and not selected[tostring(fixtureId)] then continue end
 		if not hasSelection and selector~="all" and not wholeChannel and selector~="group" and selector~=tostring(index) and selector~=model.Name then continue end
 		for module,definition in pairs(fixture.module) do
 			if not reset and moduleFilter and tostring(moduleFilter)~=tostring(module) then continue end
@@ -844,7 +845,7 @@ function NativePlayback.cue(data)
 						from=attribute=="brightness" and 1 or nativeRead(target,definition,attribute,fixture)
 					end
 					if duration>0 then assert(from~=nil,"Flux does not expose a numeric start value for "..attribute) end
-					jobs[attribute]={kind=kind,fixtureIndex=index,definition=definition,attribute=attribute,from=from or value,value=value,
+					jobs[attribute]={kind=kind,fixtureIndex=fixtureId,definition=definition,attribute=attribute,from=from or value,value=value,
 						start=started,duration=duration,easeHome=reset and duration>0,flashTiming=event.flashTiming,action=event.action,mode=event.value,generation=nativeGeneration}
 				end
 			end

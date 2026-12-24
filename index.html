@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.11" />
+    <meta name="flux-sequencer-version" content="2026.12.14.12" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -2024,12 +2024,14 @@
       .track-group.collapsed .track .event { top: 4px !important; height: 24px; padding: 3px 8px; }
       .track-group.collapsed .track .event:not(:first-child) { display: none; }
       .automation-lane {
-        height: 46px;
-        border-bottom: 1px solid #3c313a;
+        height: 65px;
+        min-height: 65px;
+        border-bottom: 1px solid #343139;
       }
       .automation-lane .lane-label {
-        background: #211d24; box-shadow: inset 3px 0 #c685a4;
-        padding: 5px 26px 4px 20px;
+        background: #1b191d; box-shadow: inset 2px 0 #a36a46;
+        padding: 12px 30px 10px 22px;
+        display: flex; flex-direction: column; justify-content: center; gap: 4px;
       }
       .automation-lane .lane-label b { color: #f2d9e5; font-size: 11px; }
       .automation-remove {
@@ -2045,14 +2047,12 @@
         height: 100%;
         touch-action: none;
         cursor: crosshair;
-        background-color: #1b191e;
+        background-color: #18171a;
         background-image:
           repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-bar-alpha,.19)) 0 1px, transparent 1px var(--bar-grid)),
-          repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-beat-alpha,.10)) 0 1px, transparent 1px var(--beat-grid)),
-          repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-snap-alpha,.04)) 0 1px, transparent 1px var(--snap-grid)),
-          repeating-linear-gradient(180deg, #303030 0 1px, transparent 1px 14px);
-        background-size: var(--bar-grid) 100%, var(--beat-grid) 100%, var(--snap-grid) 100%, 100% 100%;
-        background-position: 0 0, 0 0, 0 0, 0 8px;
+          repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-beat-alpha,.10)) 0 1px, transparent 1px var(--beat-grid));
+        background-size: var(--bar-grid) 100%, var(--beat-grid) 100%;
+        background-position: 0 0, 0 0;
       }
       .automation-graph circle { cursor: grab; stroke: #141414; stroke-width: 1.5px; }
       .automation-graph circle:hover { fill: #ffd0b8; }
@@ -4591,8 +4591,8 @@
         let html = "";
         for (const [attribute, points] of Object.entries(curves)) {
           const [low, high] = automationRanges[attribute];
-          const y = (value) => 39 - 33 * (value - low) / (high - low);
-          html += `<div class="lane automation-lane"><div class="lane-label"><b>${automationLabel(attribute)}</b><small data-auto-readout>${automationValue(attribute, low)} – ${automationValue(attribute, high)}</small><button type="button" class="automation-remove" title="Remove lane" aria-label="Remove ${automationLabel(attribute)} automation" data-auto-remove="${esc(attribute)}" data-auto-key="${key}">×</button></div><svg height="45" class="automation-graph" data-auto-key="${key}" data-auto-curve="${esc(attribute)}"><polyline fill="none" stroke="#ff763f" stroke-width="2" points="${points.map(p => [p.time * px, y(p.value)].join(",")).join(" ")}"/>${points.map((p, i) => `<circle cx="${p.time * px}" cy="${y(p.value)}" r="4" fill="#ff763f" class="${activeAutomation()?.points === points && automationSelection.selected.has(p) ? "automation-selected" : ""}" data-point="${i}"><title>${p.time}s · ${automationValue(attribute, p.value)}</title></circle>`).join("")}</svg></div>`;
+          const y = (value) => 56 - 48 * (value - low) / (high - low);
+          html += `<div class="lane automation-lane"><div class="lane-label"><b>${automationLabel(attribute)}</b><small data-auto-readout>${automationValue(attribute, low)} – ${automationValue(attribute, high)}</small><button type="button" class="automation-remove" title="Remove lane" aria-label="Remove ${automationLabel(attribute)} automation" data-auto-remove="${esc(attribute)}" data-auto-key="${key}">×</button></div><svg height="64" class="automation-graph" data-auto-key="${key}" data-auto-curve="${esc(attribute)}" aria-label="${esc(automationLabel(attribute))} automation"><g class="automation-guides" pointer-events="none">${[8,32,56].map(y => `<line x1="0" x2="100%" y1="${y}" y2="${y}" stroke="${y === 32 ? "#ffffff0a" : "#ffffff16"}"/>`).join("")}</g><polyline fill="none" stroke="#ff763f" stroke-width="2" points="${points.map(p => [p.time * px, y(p.value)].join(",")).join(" ")}"/>${points.map((p, i) => `<circle cx="${p.time * px}" cy="${y(p.value)}" r="4" fill="#ff763f" class="${activeAutomation()?.points === points && automationSelection.selected.has(p) ? "automation-selected" : ""}" data-point="${i}"><title>${p.time}s · ${automationValue(attribute, p.value)}</title></circle>`).join("")}</svg></div>`;
         }
         return html;
       }
@@ -4637,7 +4637,7 @@
             if (event.shiftKey && !existing) {
               const box = document.createElementNS("http://www.w3.org/2000/svg", "rect");
               box.setAttribute("class", "automation-range-selection");
-              box.setAttribute("height", "45");
+              box.setAttribute("height", "64");
               svg.appendChild(box);
               const x = pointer => pointer.clientX - svg.getBoundingClientRect().left;
               const start = x(event);
@@ -4686,7 +4686,7 @@
               const rect = svg.getBoundingClientRect();
               const time = clamp((e.clientX - rect.left) / px, 0, state.duration);
               point.time = e.altKey ? +time.toFixed(3) : snapTime(time);
-              const ratio = Math.max(0, Math.min(1, (39 - e.clientY + rect.top) / 33));
+              const ratio = Math.max(0, Math.min(1, (56 - e.clientY + rect.top) / 48));
               point.value = +(low + ratio * (high - low)).toFixed(3);
               const marker = svg.querySelector(`[data-point="${points.indexOf(point)}"]`) ||
                 svg.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "circle"));
@@ -4694,7 +4694,7 @@
               marker.setAttribute("r", "5");
               marker.setAttribute("fill", "#ffad85");
               marker.setAttribute("cx", point.time * px);
-              marker.setAttribute("cy", 39 - 33 * ratio);
+              marker.setAttribute("cy", 56 - 48 * ratio);
               svg.parentElement.querySelector("[data-auto-readout]").textContent =
                 `${point.time.toFixed(3)}s · ${automationValue(attribute, point.value)}`;
               const ordered = [...points].sort((a,b) => a.time - b.time);
@@ -4738,10 +4738,13 @@
               const next = ordered[index + 1];
               const actions = attribute === "effect-speed" ? effectSpeedActions(projectState, target).filter(action => !curves[action]?.length) : [attribute];
               for (const action of actions) {
-                const cue = { target, action, module: lane.module, channel: lane.channel, selection: lane.selection };
-                events.push({ ...cue, time: point.time, value: point.value, duration: 0 });
+                const brightness = ["intensity", "beam intensity", "gobo intensity", "fader:intensity", "fader:beam"].includes(action);
+                const channel = action === "beam intensity" || action === "fader:beam" ? "beam" : action === "gobo intensity" ? "gobo" : lane.channel;
+                const scale = action.startsWith("fader:") && brightness ? 100 : 1;
+                const cue = { target, action: brightness ? "brightness" : action, automation: true, module: lane.module, channel, selection: lane.selection };
+                events.push({ ...cue, time: point.time, value: point.value / scale, duration: 0 });
                 if (next && next.time > point.time)
-                  events.push({ ...cue, time: point.time, value: next.value, duration: next.time - point.time, automationFrom: point.value });
+                  events.push({ ...cue, time: point.time, value: next.value / scale, duration: next.time - point.time, automationFrom: point.value / scale });
               }
             });
           }
@@ -6373,7 +6376,7 @@
           }).replaceAll("]====]", "\\u005d====]"),
           ev = events.map(
             (e) =>
-              `\t\t{ t = ${e.time}, target = ${JSON.stringify(e.target)}, action = ${JSON.stringify(e.action)}, value = ${lua(e.value)}, duration = ${e.duration || 0}, flashTiming = ${lua(e.flashTiming)}, pulseHold = ${lua(e.pulseHold)}, automationFrom = ${lua(e.automationFrom)}, speedRamp = ${lua(e.speedRamp)}, speedCurve = ${lua(e.speedCurve)}, label = ${JSON.stringify(e.label || e.action)}, kind = ${JSON.stringify(e.kind || "output")}, selection = ${lua(e.selection)}, module = ${lua(e.module)}, channel = ${lua(e.channel)}, outputChannel = ${lua(e.outputChannel)}, native = ${lua(e.native)}, actions = ${lua(e.actions)} },`,
+              `\t\t{ t = ${e.time}, target = ${JSON.stringify(e.target)}, action = ${JSON.stringify(e.action)}, value = ${lua(e.value)}, duration = ${e.duration || 0}, flashTiming = ${lua(e.flashTiming)}, pulseHold = ${lua(e.pulseHold)}, automation = ${lua(e.automation)}, automationFrom = ${lua(e.automationFrom)}, speedRamp = ${lua(e.speedRamp)}, speedCurve = ${lua(e.speedCurve)}, label = ${JSON.stringify(e.label || e.action)}, kind = ${JSON.stringify(e.kind || "output")}, selection = ${lua(e.selection)}, module = ${lua(e.module)}, channel = ${lua(e.channel)}, outputChannel = ${lua(e.outputChannel)}, native = ${lua(e.native)}, actions = ${lua(e.actions)} },`,
           )
           .join("\n");
         return `--[[FLUX_SEQUENCER_PROJECT_V1\n${metadata}\nFLUX_SEQUENCER_PROJECT_END]]\n--[====[FLUX_TEMP_SHOW_V1\n${temporary}\n]====]\n-- Roblox ignores the project backup above and runs the show below.\n-- Exported by Flux Sequencer\nreturn {\n\tversion = 4,\n\tname = ${JSON.stringify(projectState.name)},\n\tsongId = ${JSON.stringify(projectState.songId)},\n\tduration = ${projectState.duration},\n\tbpm = ${projectState.bpm},\n\tevents = {\n${ev}\n\t},\n}`;
@@ -6502,6 +6505,8 @@
             duration: Math.max(0, +raw.duration || 0),
             flashTiming: raw.flashTiming,
             pulseHold: raw.pulseHold,
+            automation: raw.automation,
+            automationFrom: raw.automationFrom,
             speedRamp: raw.speedRamp,
             speedCurve: raw.speedCurve,
             label: String(raw.label || raw.action || "Cue"),

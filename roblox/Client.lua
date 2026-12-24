@@ -589,51 +589,49 @@ local nativeJobs = {}
 local nativeKit, nativeShared
 local nativeGeneration = 0
 local nativeValues = setmetatable({}, {__mode="k"})
-local nativeBrightness = setmetatable({}, {__mode="k"})
-local nativeBaseIntensity = setmetatable({}, {__mode="k"})
+local nativeEnvelopes = setmetatable({}, {__mode="k"})
+local nativeBaseOutput = setmetatable({}, {__mode="k"})
 local nativeTargetUpdate = setmetatable({}, {__mode="k"})
 local brightnessWrapped = setmetatable({}, {__mode="k"})
 local brightnessOriginals = setmetatable({}, {__mode="k"})
-local nativeComponentBase = setmetatable({}, {__mode="k"})
-local nativeEnvelopeChannel = setmetatable({}, {__mode="k"})
+local outputAttributes = {"intensity", "beam intensity", "gobo intensity"}
 
--- Brightness envelopes multiply values at Flux's own intensity update entry
--- point, so the native effect keeps running underneath the master envelope.
+local function envelopeFactor(target, attribute)
+	local factor = 1
+	for _, envelope in pairs(nativeEnvelopes[target] or {}) do
+		if not envelope.channel or attribute == "intensity" or attribute == envelope.channel .. " intensity" then factor *= envelope.value end
+	end
+	return factor
+end
+
+local function applyBrightness(target, update)
+	local originals = brightnessOriginals[update] or {}
+	for attribute, base in pairs(nativeBaseOutput[target] or {}) do
+		if originals[attribute] then originals[attribute](target, base * envelopeFactor(target, attribute)) end
+	end
+end
+
+-- Scale the native renderer's live output without replacing its effect clock.
+-- An envelope never supplies a base value: no light cue means no light.
 local function installBrightnessEnvelope(definition)
 	local update = definition.update
 	if brightnessWrapped[update] then return end
-	if not update.intensity and (update["beam intensity"] or update["gobo intensity"]) then
-		local components = {}
-		for _, attribute in {"beam intensity", "gobo intensity"} do
-			local original = update[attribute]
-			if original then
-				components[attribute] = original
-				update[attribute] = function(target, value)
-					local bases = nativeComponentBase[target] or {}
-					nativeComponentBase[target] = bases
-					bases[attribute] = value
-					nativeBaseIntensity[target] = 1
-					local channel = nativeEnvelopeChannel[target]
-					local factor = (not channel or attribute == channel .. " intensity") and (nativeBrightness[target] or 1) or 1
-					return original(target, value * factor)
-				end
+	local originals = {}
+	for _, attribute in outputAttributes do
+		local original = update[attribute]
+		if original then
+			originals[attribute] = original
+			update[attribute] = function(target, value)
+				local bases = nativeBaseOutput[target] or {}
+				nativeBaseOutput[target] = bases
+				bases[attribute] = value
+				nativeTargetUpdate[target] = update
+				return original(target, value * envelopeFactor(target, attribute))
 			end
 		end
-		update.intensity = function(target, factor)
-			for attribute, original in pairs(components) do
-				local base = nativeComponentBase[target] and nativeComponentBase[target][attribute]
-				local channel = nativeEnvelopeChannel[target]
-				if base ~= nil then original(target, base * ((not channel or attribute == channel .. " intensity") and factor or 1)) end
-			end
-		end
-	end
-	local original = assert(update.intensity, "Flux intensity update is unavailable")
-	update.intensity = function(target, value)
-		nativeBaseIntensity[target] = value
-		return original(target, value * (nativeBrightness[target] or 1))
 	end
 	brightnessWrapped[update] = true
-	brightnessOriginals[update] = original
+	brightnessOriginals[update] = originals
 end
 
 local function nativeContext(kitName)
@@ -677,14 +675,10 @@ function NativePlayback.stop()
 	nativeGeneration += 1
 	table.clear(nativeJobs)
 	table.clear(nativeValues)
-	for target, value in pairs(nativeBrightness) do
-		nativeBrightness[target] = 1
-		nativeEnvelopeChannel[target] = nil
-		local base = nativeBaseIntensity[target]
-		if base then
-			local original=brightnessOriginals[nativeTargetUpdate[target]]
-			if original then pcall(original,target,base) end
-		end
+	for target in pairs(nativeEnvelopes) do
+		nativeEnvelopes[target] = nil
+		local update = nativeTargetUpdate[target]
+		if update then pcall(applyBrightness, target, update) end
 	end
 end
 
@@ -753,26 +747,25 @@ end
 
 function NativePlayback.cancel(kind, attributes, selection)
 	local selected = {}
-	for _, index in selection or {} do selected[tostring(index)] = true end
+	for _, item in selection or {} do selected[tostring(type(item)=="table" and item[1] or item)] = true end
 	local scoped = next(selected) ~= nil
 	for target, jobs in pairs(nativeJobs) do
-		for attribute, job in pairs(jobs) do
-			if job.kind==kind and (not scoped or selected[tostring(job.fixtureIndex)]) and (not attributes or attributes[attribute] or (attribute=="brightness" and attributes.intensity)) then
-				if attribute=="brightness" then
-					nativeBrightness[target]=1
-					nativeEnvelopeChannel[target]=nil
-					local base=nativeBaseIntensity[target]
-					if base then
-						local original=brightnessOriginals[job.definition.update]
-						if original then pcall(original,target,base) end
-					end
-				end
-				jobs[attribute]=nil
+		for key, job in pairs(jobs) do
+			if not job.automation and job.kind==kind and (not scoped or selected[tostring(job.fixtureIndex)]) and (not attributes or attributes[job.attribute] or (job.attribute=="brightness" and attributes.intensity)) then
+				if job.envelopeKey and nativeEnvelopes[target] then nativeEnvelopes[target][job.envelopeKey] = nil end
+				jobs[key]=nil
 			end
 		end
 		if next(jobs)==nil then nativeJobs[target]=nil end
 	end
-	-- A native preset may change values outside this scheduler.
+	for target, envelopes in pairs(nativeEnvelopes) do
+		for key, envelope in pairs(envelopes) do
+			if not envelope.automation and envelope.kind==kind and (not scoped or selected[tostring(envelope.fixtureIndex)]) and (not attributes or attributes.intensity or (not envelope.channel and (attributes["beam intensity"] or attributes["gobo intensity"])) or attributes[envelope.channel and envelope.channel .. " intensity" or "intensity"]) then envelopes[key]=nil end
+		end
+		local update=nativeTargetUpdate[target]
+		if update then pcall(applyBrightness,target,update) end
+	end
+	-- Completed automation points remain in force when a new effect starts.
 	table.clear(nativeValues)
 end
 
@@ -822,10 +815,9 @@ function NativePlayback.cue(data)
 				end
 				for _, target in targets do
 					if positionOnly then break end
-					nativeJobs[target] = nil
+					for key, job in pairs(nativeJobs[target] or {}) do if not job.automation then nativeJobs[target][key]=nil end end
 					nativeValues[target] = nil
-					nativeBrightness[target] = nil
-					nativeEnvelopeChannel[target] = nil
+					-- Output resets do not erase the track's automation envelope.
 				end
 			elseif event.action=="brightness" or event.brightnessEnvelope then
 				values={brightness=math.clamp(tonumber(event.value) or 1,0,1)}
@@ -835,17 +827,20 @@ function NativePlayback.cue(data)
 			end
 			for attribute,value in pairs(values) do
 				if attribute=="brightness" then
-					if not definition.update.intensity then continue end
+					if not next(brightnessOriginals[definition.update] or {}) then continue end
 				else
 					if not definition.update[attribute] then continue end
 				end
 				for _,target in targets do
 					count+=1
-					if attribute=="brightness" and nativeBaseIntensity[target]==nil then
-						nativeBaseIntensity[target]=nativeRead(target,definition,"intensity",fixture) or 0
+					local envelopeChannel = (event.channel=="beam" or event.channel=="gobo") and event.channel or nil
+					local envelopeKey = attribute=="brightness" and ((event.automation and "automation:" .. event.target or "output") .. ":" .. (envelopeChannel or "all")) or nil
+					local jobKey = envelopeKey and "brightness:" .. envelopeKey or attribute
+					if attribute~="brightness" and table.find(outputAttributes,attribute) then
+						for key, envelope in pairs(nativeEnvelopes[target] or {}) do
+							if not envelope.automation then nativeEnvelopes[target][key]=nil end
+						end
 					end
-					if attribute=="brightness" then nativeEnvelopeChannel[target] = event.channel end
-					if attribute=="brightness" then nativeTargetUpdate[target]=definition.update end
 					local jobs=nativeJobs[target] or {}
 					nativeJobs[target]=jobs
 					local duration=math.max(0,tonumber(event.duration) or 0)
@@ -865,7 +860,8 @@ function NativePlayback.cue(data)
 						end
 					end
 					local previous=nativeValues[target]
-					local from=attribute=="brightness" and nativeBrightness[target] or (previous and previous[attribute])
+					local envelope = envelopeKey and (nativeEnvelopes[target] or {})[envelopeKey]
+					local from=attribute=="brightness" and (envelope and envelope.value or 1) or (previous and previous[attribute])
 					if reset then
 						from=homeFrom or value
 					elseif event.automationFrom ~= nil and attribute=="brightness" then
@@ -876,7 +872,13 @@ function NativePlayback.cue(data)
 						from=attribute=="brightness" and 1 or nativeRead(target,definition,attribute,fixture)
 					end
 					if duration>0 then assert(from~=nil,"Flux does not expose a numeric start value for "..attribute) end
-					jobs[attribute]={kind=kind,fixtureIndex=fixtureId,definition=definition,attribute=attribute,from=from or value,value=value,
+					if envelopeKey then
+						local envelopes=nativeEnvelopes[target] or {}
+						nativeEnvelopes[target]=envelopes
+						envelopes[envelopeKey]={value=duration>0 and from or value,channel=envelopeChannel,automation=event.automation,kind=kind,fixtureIndex=fixtureId}
+						applyBrightness(target,definition.update)
+					end
+					jobs[jobKey]={automation=event.automation,envelopeKey=envelopeKey,kind=kind,fixtureIndex=fixtureId,definition=definition,attribute=attribute,from=from or value,value=value,
 						start=started,duration=duration,easeHome=reset and duration>0,flashTiming=event.flashTiming,action=event.action,mode=event.value,generation=nativeGeneration}
 				end
 			end
@@ -888,7 +890,8 @@ end
 game:GetService("RunService").Heartbeat:Connect(function(deltaTime)
 	local now=workspace:GetServerTimeNow()
 	for target,jobs in pairs(nativeJobs) do
-		for attribute,job in pairs(jobs) do
+		for jobKey,job in pairs(jobs) do
+			local attribute=job.attribute
 			local elapsed=math.max(0,now-job.start)
 			local duration=job.duration
 			local progress=duration>0 and math.clamp(elapsed/duration,0,1) or 1
@@ -924,14 +927,9 @@ game:GetService("RunService").Heartbeat:Connect(function(deltaTime)
 			end
 			local ok,err
 			if attribute=="brightness" then
-				nativeBrightness[target]=value
-				local original=brightnessOriginals[job.definition.update]
-				local base=nativeBaseIntensity[target]
-				if original and base then
-					local applied, failure=pcall(original,target,base*value)
-					if not applied then ok=false;err=failure end
-				end
-				if ok==nil then ok=true end
+				local envelope=(nativeEnvelopes[target] or {})[job.envelopeKey]
+				if envelope then envelope.value=value end
+				ok,err=pcall(applyBrightness,target,job.definition.update)
 			else
 				ok,err=pcall(nativeSet,target,job.definition,attribute,value)
 			end
@@ -944,7 +942,7 @@ game:GetService("RunService").Heartbeat:Connect(function(deltaTime)
 				warn("Flux Shows native playback: "..tostring(err))
 				game.ReplicatedStorage.FluxlineSequencer:FireServer("nativeFault",{token=NativePlayback.token,message=tostring(err)})
 			end
-			if done or not ok then jobs[attribute]=nil end
+			if done or not ok then jobs[jobKey]=nil end
 		end
 		if next(jobs)==nil then nativeJobs[target]=nil end
 	end

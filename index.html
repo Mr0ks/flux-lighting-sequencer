@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.9" />
+    <meta name="flux-sequencer-version" content="2026.12.14.10" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -4957,6 +4957,9 @@
               if (meta.module == null) return true;
               const channels = fixture.channels || [],
                 matchingChannel =
+                  (String(meta.module) === "1" &&
+                    ["pan", "tilt", "spin", "pitch"].includes(String(meta.attribute).toLowerCase()) &&
+                    (fixture.capabilities || []).includes(String(meta.attribute).toLowerCase())) ||
                   (!channels.length && String(meta.module) === "1") ||
                   channels.some(
                     (entry) => String(entry.module) === String(meta.module),

@@ -1,0 +1,12 @@
+import fs from 'node:fs';
+import vm from 'node:vm';
+import assert from 'node:assert/strict';
+const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const fixture={type:'magic blade',count:10,capabilities:['intensity','color','strobe','pan','tilt'],channels:[{module:2,capabilities:['intensity','strobe','color']}]};
+const native={fixture:'magic blade',payload:{meta:[{module:1,attribute:'pan',fixture:'magic blade',group:'front',points:[null,-30]},{module:1,attribute:'tilt',fixture:'magic blade',group:'front',points:[null,99]}]}};
+const context=vm.createContext({patchEntry:()=>fixture,capabilities:()=>fixture.capabilities,native});
+vm.runInContext(html.slice(html.indexOf('      const RUNTIME_NATIVE_ATTRIBUTES'),html.indexOf('      function place(')),context);
+assert.equal(vm.runInContext('valid("magic blade:group:front","flux-position",native,null,null)',context),true);
+assert.equal(vm.runInContext('valid("magic blade:all","flux-position",native,null,null)',context),true);
+assert.equal(vm.runInContext('valid("magic blade:group:front:channel:2","flux-position",native,2,"2")',context),false);
+console.log('Motor positions remain enabled on whole-fixture and group tracks while pixel tracks reject movement');

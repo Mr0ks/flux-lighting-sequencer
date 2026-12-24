@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.10" />
+    <meta name="flux-sequencer-version" content="2026.12.14.11" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -4543,7 +4543,21 @@
         if (!automationVisible) automationSelection = null;
         renderTimeline();
       }
+      const nativeFaders = {
+        profile: "dim strobe color iris move spin fade zoom",
+        wash: "dim strobe color iris move fade zoom",
+        "magic blade": "dim strobe color iris move fade zoom",
+        "magic panel": "dim strobe color move fade",
+        jdc1: "dim strobe color move fade",
+        laser: "dim strobe color iris width move spin fade zoom beam",
+        q7: "dim strobe color fade", line: "dim strobe color fade intensity",
+        display: "dim strobe color fade intensity", par: "dim strobe color fade intensity",
+        blinder: "dim fade intensity", atomic: "dim strobe fade",
+        "follow spotlight": "fade zoom intensity",
+      };
+      const nativeFaderLabels = {dim:"Dimmer effect speed",strobe:"Strobe effect speed",color:"Colour effect speed",iris:"Iris effect speed",move:"Movement effect speed",spin:"Spin effect speed",fade:"Panel fade rate",zoom:"Zoom",width:"Width effect speed",beam:"Beam",intensity:"Panel brightness"};
       const automationRanges = {
+        ...Object.fromEntries(Object.keys(nativeFaderLabels).map(key => ["fader:" + key, [0, key === "strobe" ? 600 : 100]])),
         "effect-speed": [1, 100],
         intensity: [0, 1], hue: [0, 1], red: [0, 1], green: [0, 1], blue: [0, 1],
         pan: [-180, 180], tilt: [-180, 180], spin: [-180, 180], pitch: [-180, 180],
@@ -4551,10 +4565,12 @@
         "beam intensity": [0, 1], "gobo intensity": [0, 1],
       };
       function automationLabel(attribute) {
+        if (attribute.startsWith("fader:")) return nativeFaderLabels[attribute.slice(6)];
         if (attribute === "effect-speed") return "Effect speed";
         return attribute.replace(/intensity/g, "brightness").replace(/^./, c => c.toUpperCase());
       }
       function automationValue(attribute, value) {
+        if (attribute.startsWith("fader:")) return `${Math.round(value)}${["dim","strobe","color","iris","move","spin","width"].includes(attribute.slice(6)) ? " BPM" : ""}`;
         if (attribute === "effect-speed") return `${Math.round(value)} BPM`;
         return automationRanges[attribute][0] < 0 ? `${Math.round(value)}°` : `${Math.round(value * 100)}%`;
       }
@@ -4563,8 +4579,8 @@
         const key = esc(lane.key);
         const curves = state.automation?.[lane.key] || {};
         const options = Object.keys(automationRanges).filter((attribute) =>
-          !curves[attribute] && (attribute === "effect-speed" || caps.includes(attribute) ||
-            (["hue", "red", "green", "blue"].includes(attribute) && caps.includes("color"))));
+          !curves[attribute] && (attribute.startsWith("fader:") ? (nativeFaders[lane.key.split(":")[0]] || "").split(" ").includes(attribute.slice(6)) : (attribute === "effect-speed" || caps.includes(attribute) ||
+            (["hue", "red", "green", "blue"].includes(attribute) && caps.includes("color")))));
         if (!options.length) return "";
         return `<select class="automation-picker" data-auto-add="${key}" aria-label="Add automation to ${esc(lane.label)}"><option value="">+ Add automation</option>${options.map(a => `<option value="${a}">${automationLabel(a)}</option>`).join("")}</select>`;
       }
@@ -4704,7 +4720,7 @@
         const placed = (projectState.events || []).filter(event => event.target === target && event.action === "flux-effect");
         const presets = placed.length ? placed.map(event => event.native)
           : Object.values(IMPORTED).filter(preset => preset.scope === "effects" && preset.fixture === fixture);
-        const aliases = {dim:"dim", strobe:"strobe", color:"color", iris:"iris", movement:"move", width:"zoom"};
+        const aliases = {dim:"dim", strobe:"strobe", color:"color", iris:"iris", movement:"move", spin:"spin", width:"width"};
         const faders = new Set();
         for (const preset of presets) for (const layer of nativeMetadata(preset)) {
           if (aliases[layer.speed]) faders.add("fader:" + aliases[layer.speed]);
@@ -4720,7 +4736,7 @@
             const ordered = [...points].sort((a,b) => a.time - b.time);
             ordered.forEach((point, index) => {
               const next = ordered[index + 1];
-              const actions = attribute === "effect-speed" ? effectSpeedActions(projectState, target) : [attribute];
+              const actions = attribute === "effect-speed" ? effectSpeedActions(projectState, target).filter(action => !curves[action]?.length) : [attribute];
               for (const action of actions) {
                 const cue = { target, action, module: lane.module, channel: lane.channel, selection: lane.selection };
                 events.push({ ...cue, time: point.time, value: point.value, duration: 0 });
@@ -5860,6 +5876,14 @@
           `<div class="field"><label for="flashPhase${index}">${name} (seconds)</label><input id="flashPhase${index}" type="number" min="0" step=".001" value="${+phases[index].toFixed(3)}"></div>`
         ).join("") : "";
         root.innerHTML = `<h2>${e.label}</h2><p class="sub">${isBlock ? `${e.actions?.length || 0} actions fire together` : e.native ? e.native.fixture + " · " + e.native.scope : e.target + " · " + e.action}</p><div class="row"><div class="field"><label>Time</label><input id="evTime" type="number" step=".001" value="${e.time}"></div><div class="field"><label>Duration</label><input id="evDuration" type="number" step=".05" min="0" value="${e.duration || 0}"></div></div>${showValue ? valueEditor : ""}${pulseEditor}${flashEditor}${e.action === "reset" ? `<small class="field-hint">Turns output off and restores white, home position, and Flux defaults across the targeted fixtures.</small>` : ""}${isColor ? inspectorColourChoices(e.value, "event") : ""}${isBlock ? `<div class="section-title">Block actions</div>${e.actions.map((a) => `<p class="sub">${esc(a.label)} · ${esc(VALUE_INFO[a.action]?.label || a.action)}: ${esc(a.value)}${a.duration ? ` · ${a.duration}s` : ""}</p>`).join("")}` : ""}<div class="field"><label>Target</label><select id="evTarget">${targets}<option value="pyrotechnics" ${e.target === "pyrotechnics" ? "selected" : ""}>Pyrotechnics</option></select></div><div class="inspector-actions"><button class="pill" id="copyOne">Copy</button><button class="pill" id="duplicateOne">Duplicate</button><button class="pill danger" id="delete">Delete</button></div>`;
+        const supportsOutput = e.target?.startsWith("profile:") && (["level", "intensity", "flash", "strobe"].includes(e.action) || (isBlock && e.actions?.some(a => ["level", "intensity", "flash", "strobe"].includes(a.action))));
+        if (supportsOutput) {
+          const field = document.createElement("div");
+          field.className = "field";
+          const fixed = ["beam", "gobo"].includes(e.channel) ? e.channel : null;
+          field.innerHTML = `<label for="evOutput">Light output</label><select id="evOutput" ${fixed ? "disabled" : ""}>${[["beam","Light / beam"],["gobo","Gobo projection"],["both","Both"]].map(([value,label]) => `<option value="${value}" ${(fixed || e.outputChannel || "beam") === value ? "selected" : ""}>${label}</option>`).join("")}</select><small class="field-hint">Chooses which Profile output this light cue controls. Dedicated output tracks keep their own output.</small>`;
+          root.querySelector(".inspector-actions").before(field);
+        }
         const change = () => {
           commit();
           e.time = snapTime(+$("#evTime").value);
@@ -5868,6 +5892,7 @@
           e.selection = laneSelection(e.target);
           e.module = laneModule(e.target);
           e.channel = laneChannel(e.target);
+          if ($("#evOutput")) e.outputChannel = $("#evOutput").value;
           if ($("#evValue"))
             e.value =
               isColor || isFlash ? $("#evValue").value : +$("#evValue").value;
@@ -5875,7 +5900,7 @@
           if (pulse) renderInspector();
           autosave();
         };
-        ["evTime", "evDuration", "evTarget", "evValue"].forEach((id) => {
+        ["evTime", "evDuration", "evTarget", "evValue", "evOutput"].forEach((id) => {
           const x = $("#" + id);
           if (x) x.onchange = change;
         });
@@ -6348,7 +6373,7 @@
           }).replaceAll("]====]", "\\u005d====]"),
           ev = events.map(
             (e) =>
-              `\t\t{ t = ${e.time}, target = ${JSON.stringify(e.target)}, action = ${JSON.stringify(e.action)}, value = ${lua(e.value)}, duration = ${e.duration || 0}, flashTiming = ${lua(e.flashTiming)}, pulseHold = ${lua(e.pulseHold)}, automationFrom = ${lua(e.automationFrom)}, speedRamp = ${lua(e.speedRamp)}, speedCurve = ${lua(e.speedCurve)}, label = ${JSON.stringify(e.label || e.action)}, kind = ${JSON.stringify(e.kind || "output")}, selection = ${lua(e.selection)}, module = ${lua(e.module)}, channel = ${lua(e.channel)}, native = ${lua(e.native)}, actions = ${lua(e.actions)} },`,
+              `\t\t{ t = ${e.time}, target = ${JSON.stringify(e.target)}, action = ${JSON.stringify(e.action)}, value = ${lua(e.value)}, duration = ${e.duration || 0}, flashTiming = ${lua(e.flashTiming)}, pulseHold = ${lua(e.pulseHold)}, automationFrom = ${lua(e.automationFrom)}, speedRamp = ${lua(e.speedRamp)}, speedCurve = ${lua(e.speedCurve)}, label = ${JSON.stringify(e.label || e.action)}, kind = ${JSON.stringify(e.kind || "output")}, selection = ${lua(e.selection)}, module = ${lua(e.module)}, channel = ${lua(e.channel)}, outputChannel = ${lua(e.outputChannel)}, native = ${lua(e.native)}, actions = ${lua(e.actions)} },`,
           )
           .join("\n");
         return `--[[FLUX_SEQUENCER_PROJECT_V1\n${metadata}\nFLUX_SEQUENCER_PROJECT_END]]\n--[====[FLUX_TEMP_SHOW_V1\n${temporary}\n]====]\n-- Roblox ignores the project backup above and runs the show below.\n-- Exported by Flux Sequencer\nreturn {\n\tversion = 4,\n\tname = ${JSON.stringify(projectState.name)},\n\tsongId = ${JSON.stringify(projectState.songId)},\n\tduration = ${projectState.duration},\n\tbpm = ${projectState.bpm},\n\tevents = {\n${ev}\n\t},\n}`;
@@ -6484,6 +6509,7 @@
             selection: raw.selection || laneSelection(raw.target),
             module: raw.module ?? laneModule(raw.target),
             channel: raw.channel ?? laneChannel(raw.target),
+            outputChannel: raw.outputChannel,
             native: raw.native || null,
             actions: Array.isArray(raw.actions)
               ? raw.actions.map(normaliseAction)

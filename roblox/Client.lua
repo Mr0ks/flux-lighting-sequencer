@@ -594,12 +594,39 @@ local nativeBaseIntensity = setmetatable({}, {__mode="k"})
 local nativeTargetUpdate = setmetatable({}, {__mode="k"})
 local brightnessWrapped = setmetatable({}, {__mode="k"})
 local brightnessOriginals = setmetatable({}, {__mode="k"})
+local nativeComponentBase = setmetatable({}, {__mode="k"})
+local nativeEnvelopeChannel = setmetatable({}, {__mode="k"})
 
 -- Brightness envelopes multiply values at Flux's own intensity update entry
 -- point, so the native effect keeps running underneath the master envelope.
 local function installBrightnessEnvelope(definition)
 	local update = definition.update
 	if brightnessWrapped[update] then return end
+	if not update.intensity and (update["beam intensity"] or update["gobo intensity"]) then
+		local components = {}
+		for _, attribute in {"beam intensity", "gobo intensity"} do
+			local original = update[attribute]
+			if original then
+				components[attribute] = original
+				update[attribute] = function(target, value)
+					local bases = nativeComponentBase[target] or {}
+					nativeComponentBase[target] = bases
+					bases[attribute] = value
+					nativeBaseIntensity[target] = 1
+					local channel = nativeEnvelopeChannel[target]
+					local factor = (not channel or attribute == channel .. " intensity") and (nativeBrightness[target] or 1) or 1
+					return original(target, value * factor)
+				end
+			end
+		end
+		update.intensity = function(target, factor)
+			for attribute, original in pairs(components) do
+				local base = nativeComponentBase[target] and nativeComponentBase[target][attribute]
+				local channel = nativeEnvelopeChannel[target]
+				if base ~= nil then original(target, base * ((not channel or attribute == channel .. " intensity") and factor or 1)) end
+			end
+		end
+	end
 	local original = assert(update.intensity, "Flux intensity update is unavailable")
 	update.intensity = function(target, value)
 		nativeBaseIntensity[target] = value
@@ -618,7 +645,7 @@ local function nativeContext(kitName)
 				nativeKit, nativeShared = kit, require(folder.components.scripts.shared)
 				for _,fixture in pairs(nativeShared.fixt) do
 					for _,definition in pairs(fixture.module or {}) do
-						if definition.update and definition.update.intensity then installBrightnessEnvelope(definition) end
+						if definition.update and (definition.update.intensity or definition.update["beam intensity"] or definition.update["gobo intensity"]) then installBrightnessEnvelope(definition) end
 					end
 				end
 				return nativeKit, nativeShared
@@ -652,6 +679,7 @@ function NativePlayback.stop()
 	table.clear(nativeValues)
 	for target, value in pairs(nativeBrightness) do
 		nativeBrightness[target] = 1
+		nativeEnvelopeChannel[target] = nil
 		local base = nativeBaseIntensity[target]
 		if base then
 			local original=brightnessOriginals[nativeTargetUpdate[target]]
@@ -732,6 +760,7 @@ function NativePlayback.cancel(kind, attributes, selection)
 			if job.kind==kind and (not scoped or selected[tostring(job.fixtureIndex)]) and (not attributes or attributes[attribute] or (attribute=="brightness" and attributes.intensity)) then
 				if attribute=="brightness" then
 					nativeBrightness[target]=1
+					nativeEnvelopeChannel[target]=nil
 					local base=nativeBaseIntensity[target]
 					if base then
 						local original=brightnessOriginals[job.definition.update]
@@ -796,6 +825,7 @@ function NativePlayback.cue(data)
 					nativeJobs[target] = nil
 					nativeValues[target] = nil
 					nativeBrightness[target] = nil
+					nativeEnvelopeChannel[target] = nil
 				end
 			elseif event.action=="brightness" or event.brightnessEnvelope then
 				values={brightness=math.clamp(tonumber(event.value) or 1,0,1)}
@@ -814,6 +844,7 @@ function NativePlayback.cue(data)
 					if attribute=="brightness" and nativeBaseIntensity[target]==nil then
 						nativeBaseIntensity[target]=nativeRead(target,definition,"intensity",fixture) or 0
 					end
+					if attribute=="brightness" then nativeEnvelopeChannel[target] = event.channel end
 					if attribute=="brightness" then nativeTargetUpdate[target]=definition.update end
 					local jobs=nativeJobs[target] or {}
 					nativeJobs[target]=jobs
@@ -925,6 +956,8 @@ remote.OnClientEvent:Connect(function(action, data)
 		local ok, failure = pcall(NativePlayback.cue, data)
 		if not ok then
 			NativePlayback.stop()
+			local cue = data.event or {}
+			failure = ("Cue '%s' at %.3fs on %s: %s"):format(tostring(cue.label or cue.action), tonumber(cue.t) or 0, tostring(cue.target), tostring(failure))
 			warn("Flux Shows: " .. tostring(failure))
 			setStatus("CUE FAILED", false)
 			remote:FireServer("nativeFault", {token=data.token, message=tostring(failure)})

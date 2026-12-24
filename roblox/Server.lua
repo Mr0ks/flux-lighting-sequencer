@@ -228,10 +228,15 @@ local function beamModeTarget(event)
 	end))
 end
 
+local function cueFailure(event, failure)
+	return ("Cue '%s' at %.3fs on %s: %s"):format(tostring(event.label or event.action), tonumber(event.t) or 0, tostring(event.target), tostring(failure))
+end
+
 local function validateNativeShow(events)
 	local scopes={}
 	local function check(event, inheritedTarget)
 		local target = event.target or inheritedTarget
+		assert(event.outputChannel == nil or event.outputChannel == "beam" or event.outputChannel == "gobo" or event.outputChannel == "both", "Invalid light output")
 		if event.action=="block" then
 			for _,child in event.actions or {} do check(child, target) end
 			return
@@ -243,7 +248,7 @@ local function validateNativeShow(events)
 		end
 		local fader=tostring(event.action):match("^fader:(.+)$")
 		if fader then
-			local supported={dim=true,strobe=true,color=true,iris=true,move=true,fade=true,zoom=true}
+			local supported={dim=true,strobe=true,color=true,iris=true,move=true,spin=true,fade=true,zoom=true,width=true,beam=true,intensity=true}
 			assert(supported[fader],"Unsupported Flux fader automation: "..fader)
 			local value=tonumber(event.value)
 			local maximum=fader=="strobe" and 600 or 100
@@ -302,14 +307,19 @@ local function validateNativeShow(events)
 			error("Native command is not verified for "..tostring(event.action))
 		end
 	end
-	for _,event in events do check(event) end
+	local failures = {}
+	for _,event in events do
+		local ok, failure = pcall(check, event)
+		if not ok then table.insert(failures, cueFailure(event, failure)) end
+	end
+	assert(#failures == 0, table.concat(failures, "\n"))
 end
 
 local function apply(event, token, started)
 	if event.action=="block" then
 		for _,child in event.actions or {} do
 			local nested=table.clone(child)
-			for _,key in {"target","selection","module","channel"} do if nested[key]==nil then nested[key]=event[key] end end
+			for _,key in {"target","selection","module","channel","outputChannel"} do if nested[key]==nil then nested[key]=event[key] end end
 			apply(nested,token,started)
 		end
 		return
@@ -321,6 +331,11 @@ local function apply(event, token, started)
 	end
 	local kind=tostring(event.target):match("^([^:]+):")
 	assert(kind,"Invalid show target")
+	if kind == "profile" and (event.action == "level" or event.action == "intensity" or event.action == "flash" or event.action == "strobe") then
+		event = table.clone(event)
+		local output = (event.channel == "beam" or event.channel == "gobo") and event.channel or event.outputChannel or "beam"
+		event.channel = output ~= "both" and output or nil
+	end
 	-- Dim an active native effect through its brightness envelope; keep its clock running.
 	if event.action=="level" or event.action=="intensity" or event.action=="flash" then
 		for _,effect in pairs(nativeEffects) do
@@ -340,9 +355,9 @@ local function apply(event, token, started)
 	local fader=tostring(event.action):match("^fader:(.+)$")
 	if event.action~="flux-macro" and event.action~="brightness" and not event.brightnessEnvelope and not fader then stopNativeMacros(kind,event.action=="flux-effect" and nil or eventAttributes(event)) end
 	if fader then
-		local faderNames={dim="dim",strobe="strobe",color="color",iris="iris",move="movement",fade="fade",zoom="width"}
+		local faderNames={dim="dim",strobe="strobe",color="color",iris="iris",move="movement",spin="spin",fade="fade",zoom="zoom",width="width",beam="beam",intensity="intensity"}
 		local remoteFader=nativeDirect().faders
-		local address={group="all 1",kind="presets",fader=faderNames[fader],fixt=kind}
+		local address={group=effectGroup(event.target) or "all 1",kind="presets",fader=assert(faderNames[fader], "Unsupported native fader"),fixt=kind}
 		local finish=tonumber(event.value) or 0
 		local initial=tonumber(event.automationFrom)
 		local duration=math.max(0,tonumber(event.duration) or 0)
@@ -417,17 +432,7 @@ local function apply(event, token, started)
 				end
 			end)
 		end
-		-- Flux random effects draw different cycle offsets per fixture. Give every
-		-- wash the same native Dim speed so randomness changes timing, not fade rate.
-		for _, meta in metas do
-			if meta.form == "random" and meta.speed == "dim" then
-				nativeDirect().faders:FireAllClients(
-					{group="all 1", kind="presets", fader="dim", fixt=fixture},
-					60
-				)
-				break
-			end
-		end
+		-- Preserve the native panel's speed and any authored speed automation.
 		nativeDirect().effects:FireAllClients({{fixture,name}},"on")
 		task.delay(math.max(0,(started or workspace:GetServerTimeNow())+(tonumber(event.duration) or 0)-workspace:GetServerTimeNow()),function()
 			if activeToken==token and nativeEffects[key]==effect then
@@ -741,8 +746,9 @@ local function play(player, id, temporaryShow, startOffset)
 				local success, failure = pcall(apply, event, token, started + (tonumber(event.t) or 0))
 				if not success then
 					stop()
-					remote:FireAllClients("playbackError", tostring(failure))
-					warn("Flux Shows stopped: " .. tostring(failure))
+					local message = cueFailure(event, failure)
+					remote:FireAllClients("playbackError", message)
+					warn("Flux Shows stopped: " .. message)
 					return
 				end
 				nextEvent += 1

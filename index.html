@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <meta name="flux-sequencer-version" content="2026.12.14.12" />
+    <meta name="flux-sequencer-version" content="2026.12.14.13" />
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <meta http-equiv="Expires" content="0" />
@@ -604,22 +604,7 @@
         will-change: transform;
         border-bottom: 1px solid var(--line);
         background-color: var(--panel);
-        background-image:
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-bar-alpha, 0.19)) 0 1px,
-            transparent 1px var(--bar-grid, calc(var(--pps) * 4))
-          ),
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-beat-alpha, 0.10)) 0 1px,
-            transparent 1px var(--beat-grid, var(--pps))
-          ),
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-snap-alpha, 0.04)) 0 1px,
-            transparent 1px var(--snap-grid, var(--pps))
-          );
+        background-image: var(--timeline-grid);
         cursor: pointer;
       }
       .tick {
@@ -689,22 +674,7 @@
         position: relative;
         width: var(--timeline-width, 800px) !important;
         border-bottom: 1px solid var(--line2);
-        background-image:
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-bar-alpha, 0.19)) 0 1px,
-            transparent 1px var(--bar-grid, calc(var(--pps) * 4))
-          ),
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-beat-alpha, 0.10)) 0 1px,
-            transparent 1px var(--beat-grid, var(--pps))
-          ),
-          repeating-linear-gradient(
-            90deg,
-            rgba(255, 255, 255, var(--grid-snap-alpha, 0.04)) 0 1px,
-            transparent 1px var(--snap-grid, var(--pps))
-          );
+        background-image: var(--timeline-grid);
         cursor: pointer;
       }
       .event {
@@ -2048,11 +2018,7 @@
         touch-action: none;
         cursor: crosshair;
         background-color: #18171a;
-        background-image:
-          repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-bar-alpha,.19)) 0 1px, transparent 1px var(--bar-grid)),
-          repeating-linear-gradient(90deg, rgba(255,255,255,var(--grid-beat-alpha,.10)) 0 1px, transparent 1px var(--beat-grid));
-        background-size: var(--bar-grid) 100%, var(--beat-grid) 100%;
-        background-position: 0 0, 0 0;
+        background-image: var(--timeline-grid);
       }
       .automation-graph circle { cursor: grab; stroke: #141414; stroke-width: 1.5px; }
       .automation-graph circle:hover { fill: #ffd0b8; }
@@ -2159,7 +2125,6 @@
         -webkit-line-clamp: 2;
         overflow: hidden;
       }
-      .track-group .lane:has(.automation-picker) { height: 76px !important; }
       .track-group .lane:has(.automation-picker) .lane-label {
         justify-content: flex-start;
         padding-top: 7px;
@@ -2270,7 +2235,7 @@
         line-height: 1.3 !important;
       }
       .track-group .lane:has(.automation-picker) {
-        height: 104px !important;
+        height: calc(104px + var(--stack-height, 0px)) !important;
       }
       .track-group .lane:has(.automation-picker) .lane-label {
         gap: 4px;
@@ -2329,6 +2294,13 @@
     </style>
     <style>
       .track { overflow: clip; }
+      .ruler, .track, .automation-graph {
+        background-image: var(--timeline-grid);
+        background-size: var(--timeline-width) 100%;
+        background-repeat: no-repeat;
+        background-position: 0 0;
+      }
+      .tick { border-left: 0; }
       .lane-label { z-index: 30; }
       input.time { width: 132px; min-width: 100px; background: transparent; border: 1px solid transparent; border-radius: 5px; color: #ddd; padding: 6px 8px; font: 16px "Roboto Mono", monospace; }
       input.time:hover { border-color: #555; }
@@ -2339,7 +2311,7 @@
       .track-move:hover, .track-move:focus-visible { color: white; background: #333; }
       .track-group[data-reorder="before"] { box-shadow: 0 -2px #f0a45c; }
       .track-group[data-reorder="after"] { box-shadow: 0 2px #f0a45c; }
-      .overview-row { display: grid; grid-template-columns: 210px minmax(0,1fr); flex: 0 0 28px; align-items: center; background: #19191c; border-bottom: 1px solid #36363b; }
+      .overview-row { display: grid; grid-template-columns: var(--label) minmax(0,1fr); flex: 0 0 28px; align-items: center; background: #19191c; border-bottom: 1px solid #36363b; }
       .overview-row > span { padding-left: 14px; font-size: 9px; letter-spacing: .12em; color: #999; }
       #overview { position: relative; height: 18px; margin: 0 9px 0 0; overflow: hidden; background: #28282d; cursor: ew-resize; touch-action: none; }
       #overviewMap { width: 100%; height: 100%; display: block; }
@@ -3862,14 +3834,14 @@
           nextPx = clamp(next, limits.min, limits.max),
           anchorX =
             anchorClientX == null
-              ? clamp(rect.width / 2, 210, rect.width)
-              : clamp(anchorClientX - rect.left, 210, rect.width),
-          anchorTime = Math.max(0, (s.scrollLeft + anchorX - 210) / px);
+              ? clamp(rect.width / 2, timelineLabelWidth(), rect.width)
+              : clamp(anchorClientX - rect.left, timelineLabelWidth(), rect.width),
+          anchorTime = Math.max(0, (s.scrollLeft + anchorX - timelineLabelWidth()) / px);
         px = nextPx;
         document.documentElement.style.setProperty("--pps", px + "px");
         renderRuler();
         renderTimeline();
-        const desiredScroll = Math.max(0, 210 + anchorTime * px - anchorX),
+        const desiredScroll = Math.max(0, timelineLabelWidth() + anchorTime * px - anchorX),
           maxScroll = Math.max(0, s.scrollWidth - s.clientWidth);
         s.scrollLeft = clamp(desiredScroll, 0, maxScroll);
         syncRulerScroll();
@@ -3891,7 +3863,7 @@
       function fitShow() {
         const s = $("#scroller"),
           limits = zoomLimits(),
-          available = Math.max(120, s.clientWidth - 210 - 24);
+          available = Math.max(120, s.clientWidth - timelineLabelWidth() - 24);
         px = clamp(
           available / Math.max(1, state.duration),
           limits.min,
@@ -3917,12 +3889,12 @@
             ),
           ),
           span = Math.max(0.5, last - first),
-          available = Math.max(120, s.clientWidth - 210 - 64);
+          available = Math.max(120, s.clientWidth - timelineLabelWidth() - 64);
         px = clamp(available / (span + 0.5), limits.min, limits.max);
         document.documentElement.style.setProperty("--pps", px + "px");
         renderRuler();
         renderTimeline();
-        s.scrollLeft = Math.max(0, 210 + Math.max(0, first - 0.25) * px - 24);
+        s.scrollLeft = Math.max(0, timelineLabelWidth() + Math.max(0, first - 0.25) * px - 24);
         syncRulerScroll();
         updateZoomReadout();
         toast(
@@ -4148,7 +4120,7 @@
       function timelineWidth() {
         const visible = Math.max(
           320,
-          ($("#scroller")?.clientWidth || 1110) - 210,
+          ($("#scroller")?.clientWidth || 1110) - timelineLabelWidth(),
         );
         return Math.max(visible, state.duration * px);
       }
@@ -4183,10 +4155,13 @@
         const head = $("#head"), scroller = $("#scroller");
         if (head && scroller) head.style.clipPath = `inset(0 -10px 0 ${Math.max(-10, scroller.scrollLeft - position * px)}px)`;
       }
+      function timelineLabelWidth() {
+        return $(".wave-row .sticky-label")?.getBoundingClientRect?.().width || 210;
+      }
       function syncOverview() {
         const strip = $("#overview"), window = $("#overviewWindow"), scroller = $("#scroller");
         if (!strip || !scroller) return;
-        const total = timelineWidth(), visible = Math.max(1, scroller.clientWidth - 210);
+        const total = timelineWidth(), visible = Math.max(1, scroller.clientWidth - timelineLabelWidth());
         window.style.left = `${100 * scroller.scrollLeft / total}%`;
         window.style.width = `${100 * Math.min(1, visible / total)}%`;
         strip.setAttribute("aria-valuenow", Math.round(100 * scroller.scrollLeft / Math.max(1,total-visible)));
@@ -4203,6 +4178,22 @@
           snapSeconds = beatSeconds * autoSnapUnit();
         return { snapSeconds, beatSeconds, barSeconds: beatSeconds * 4 };
       }
+      function timelineGridImage(width, barWidth, beatWidth, snapWidth, zoom) {
+        // Draw each subdivision once in one vector pattern. Separate repeating
+        // gradients round fractional beats differently and create doubled lines.
+        const stride = 2 ** Math.max(0, Math.ceil(Math.log2(24 / barWidth)));
+        const period = barWidth * stride;
+        const lines = new Map();
+        const add = (x, opacity) => lines.set(x.toFixed(6), {x, opacity});
+        if (stride === 1 && snapWidth >= 6 && snapWidth < beatWidth)
+          for (let x = snapWidth; x < period - .001; x += snapWidth) add(x, .035 + zoom * .045);
+        if (stride === 1 && beatWidth >= 10)
+          for (let x = beatWidth; x < period - .001; x += beatWidth) add(x, .085 + zoom * .065);
+        add(0, .17 + zoom * .1);
+        const strokes = [...lines.values()].map(({x, opacity}) => `<path d="M${x+.5} 0V1" stroke="white" stroke-opacity="${opacity.toFixed(3)}"/>`).join("");
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="1" viewBox="0 0 ${width} 1" preserveAspectRatio="none"><defs><pattern id="grid" width="${period}" height="1" patternUnits="userSpaceOnUse">${strokes}</pattern></defs><rect width="100%" height="1" fill="url(#grid)"/></svg>`;
+        return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+      }
       function applyGridStyles(element) {
         const { snapSeconds, beatSeconds, barSeconds } = gridMetrics();
         element.style.setProperty("--snap-grid", snapSeconds * px + "px");
@@ -4212,6 +4203,7 @@
         element.style.setProperty("--grid-bar-alpha", (0.17 + zoom * 0.1).toFixed(3));
         element.style.setProperty("--grid-beat-alpha", (0.085 + zoom * 0.065).toFixed(3));
         element.style.setProperty("--grid-snap-alpha", (0.035 + zoom * 0.045).toFixed(3));
+        element.style.setProperty("--timeline-grid", timelineGridImage(timelineWidth(), barSeconds * px, beatSeconds * px, snapSeconds * px, zoom));
         updateAutoSnapReadout();
       }
       function renderRuler() {
@@ -4221,7 +4213,7 @@
         applyGridStyles(r);
         const { barSeconds } = gridMetrics(),
           step =
-            barSeconds * Math.max(1, Math.ceil(78 / (barSeconds * px)));
+            barSeconds * 2 ** Math.max(0, Math.ceil(Math.log2(78 / (barSeconds * px))));
         let s = "";
         for (let t = 0; t <= state.duration; t += step)
           s += `<div class="tick" style="left:${t * px}px">${format(t, false)}</div>`;
@@ -4390,7 +4382,7 @@
           ),
           rows = Math.max(1, ...stacked.map((x) => x.row + 1)),
           height = 56 + (rows - 1) * 42;
-        return `<div class="lane" style="height:${height}px"><div class="lane-label ${selectedLane === key ? "selected" : ""}" data-lane="${key}"><b>${label}</b><small>${detail}</small>${controls}</div><div class="track" data-lane="${key}" style="width:${w}px">${stacked.map((x) => eventHtml(x.event, x.row)).join("")}</div></div>`;
+        return `<div class="lane" style="height:${height}px;--stack-height:${(rows - 1) * 42}px"><div class="lane-label ${selectedLane === key ? "selected" : ""}" data-lane="${key}"><b>${label}</b><small>${detail}</small>${controls}</div><div class="track" data-lane="${key}" style="width:${w}px">${stacked.map((x) => eventHtml(x.event, x.row)).join("")}</div></div>`;
       }
       function startMarquee(ev) {
         if (!ev.isPrimary || ev.button !== 0 ||
@@ -5362,7 +5354,7 @@
         start.ghost.style.top = top + "px";
         if (left < $("#scroller").getBoundingClientRect().right) {
           const viewport = $("#scroller").getBoundingClientRect();
-          start.ghost.style.clipPath = `inset(${Math.max(0, viewport.top-top)}px ${Math.max(0, left+start.ghost.offsetWidth-viewport.right)}px ${Math.max(0, top+start.ghost.offsetHeight-viewport.bottom)}px ${Math.max(0, viewport.left+210-left)}px)`;
+          start.ghost.style.clipPath = `inset(${Math.max(0, viewport.top-top)}px ${Math.max(0, left+start.ghost.offsetWidth-viewport.right)}px ${Math.max(0, top+start.ghost.offsetHeight-viewport.bottom)}px ${Math.max(0, viewport.left+timelineLabelWidth()-left)}px)`;
         } else start.ghost.style.clipPath = "none";
       }
 
@@ -6018,7 +6010,7 @@
       function drawHead() {
         const h = $("#head");
         if (h) {
-          h.style.left = 210 + position * px + "px";
+          h.style.left = timelineLabelWidth() + position * px + "px";
           h.style.setProperty("--playhead-top", `${$("#scroller").scrollTop}px`);
         }
         syncHeadViewport();
@@ -6026,8 +6018,8 @@
         if (timeField.dataset?.editing !== "1") timeField.value = format(position).replace(/<[^>]*>/g, "");
         if (playing) {
           const scroller = $("#scroller"),
-            headX = 210 + position * px,
-            visibleLeft = scroller.scrollLeft + 210,
+            headX = timelineLabelWidth() + position * px,
+            visibleLeft = scroller.scrollLeft + timelineLabelWidth(),
             visibleRight = scroller.scrollLeft + scroller.clientWidth - 54;
           if (headX > visibleRight)
             scroller.scrollLeft = Math.max(
@@ -6035,7 +6027,7 @@
               headX - scroller.clientWidth + 90,
             );
           else if (headX < visibleLeft)
-            scroller.scrollLeft = Math.max(0, headX - 210);
+            scroller.scrollLeft = Math.max(0, headX - timelineLabelWidth());
         }
       }
       function stop() {
@@ -7565,7 +7557,7 @@
           else {
             seek(time);
             const scroller = $("#scroller");
-            scroller.scrollLeft = Math.max(0, position*px - Math.max(0,scroller.clientWidth-210)/2);
+            scroller.scrollLeft = Math.max(0, position*px - Math.max(0,scroller.clientWidth-timelineLabelWidth())/2);
             syncRulerScroll();
           }
         }
@@ -7779,7 +7771,13 @@
           renderAll();
         }
       });
-      window.addEventListener("resize", drawWave);
+      let layoutResizeFrame = 0;
+      window.addEventListener("resize", () => {
+        cancelAnimationFrame(layoutResizeFrame);
+        layoutResizeFrame = requestAnimationFrame(() => {
+          renderRuler(); renderTimeline(); drawWave(); drawHead(); syncOverview();
+        });
+      });
       window.addEventListener("error", (event) => {
         diagnosticErrors.push({
           at: new Date().toISOString(),
@@ -7813,7 +7811,7 @@
         event.preventDefault();
         const strip = event.currentTarget, scroller = $("#scroller");
         const bounds = strip.getBoundingClientRect(), total = timelineWidth();
-        const visible = Math.max(1,scroller.clientWidth-210);
+        const visible = Math.max(1,scroller.clientWidth-timelineLabelWidth());
         const start = event.clientX, original = scroller.scrollLeft;
         const inside = event.target === $("#overviewWindow");
         const move = pointer => {

@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/contract.mjs && node tests/effect-speed.mjs && node tests/brightness-automation.mjs"
+    "test": "node tests/contract.mjs && node tests/effect-speed.mjs && node tests/brightness-automation.mjs && node tests/timeline-grid.mjs"
   }
 }
